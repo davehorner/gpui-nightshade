@@ -1,12 +1,10 @@
-use web_time::Instant;
 use super::{AlphaMode, ColorSpace, CpuFrame, FrameId};
 use crate::wgpu;
-use std::{
-    sync::{
-        Arc,
-        atomic::{AtomicU8, Ordering},
-    },
+use std::sync::{
+    Arc,
+    atomic::{AtomicU8, Ordering},
 };
+use web_time::Instant;
 
 struct Slot {
     buffer: wgpu::Buffer,
@@ -155,7 +153,15 @@ impl ReadbackRing {
             }
             let (id, submitted) = slot.frame.take().expect("mapped slot has a frame");
             if status == 2 && Some(id.sequence) == newest {
-                let bytes = slot.buffer.slice(..).get_mapped_range();
+                let bytes = match slot.buffer.slice(..).get_mapped_range() {
+                    Ok(bytes) => bytes,
+                    Err(_) => {
+                        slot.buffer.unmap();
+                        slot.status.store(0, Ordering::Release);
+                        self.dropped += 1;
+                        continue;
+                    }
+                };
                 let mut rgba = Vec::with_capacity(self.width as usize * self.height as usize * 4);
                 for row in bytes.chunks_exact(self.stride as usize) {
                     rgba.extend_from_slice(&row[..self.width as usize * 4]);
@@ -179,7 +185,7 @@ impl ReadbackRing {
                     width: self.width,
                     height: self.height,
                     rgba,
-                    color_space: if self.format.is_srgb() {
+                    color_space: if self.format.has_srgb_suffix() {
                         ColorSpace::Srgb
                     } else {
                         ColorSpace::Gamma22

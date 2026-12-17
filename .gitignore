@@ -5,3 +5,5 @@
 
 /gpui-rustel/
 **/__pycache__/
+
+/upstream/gpui-official/*/Cargo.lock

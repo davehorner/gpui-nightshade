@@ -1,0 +1,568 @@
+diff --git a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/passes/postprocess/bloom.rs b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/passes/postprocess/bloom.rs
+index 70be13e..8b04de9 100644
+--- a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/passes/postprocess/bloom.rs
++++ b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/passes/postprocess/bloom.rs
+@@ -29,7 +29,7 @@ struct BloomMip {
+ 
+ const MIP_CHAIN_CACHE_CAPACITY: usize = 4;
+ 
+-pub struct BloomPass {
++struct BloomPassState {
+     downsample_pipeline: wgpu::RenderPipeline,
+     upsample_pipeline: wgpu::RenderPipeline,
+     downsample_bind_group_layout: wgpu::BindGroupLayout,
+@@ -48,11 +48,13 @@ pub struct BloomPass {
+     exposure: f32,
+ }
+ 
+-impl BloomPass {
+-    pub fn new(build: PassBuild, width: u32, height: u32) -> Self {
+-        let PassBuild {
+-            device, composer, ..
+-        } = build;
++impl BloomPassState {
++    fn new(
++        device: &wgpu::Device,
++        composer: &crate::renderer::wgpu::shader_compose::ShaderComposer,
++        width: u32,
++        height: u32,
++    ) -> Self {
+         let downsample_shader = composer.compile_wgsl(
+             device,
+             "bloom_downsample.wgsl",
+@@ -240,7 +242,7 @@ impl BloomPass {
+             return;
+         }
+ 
+-        let new_chain = BloomPass::create_mip_chain(device, width, height);
++        let new_chain = BloomPassState::create_mip_chain(device, width, height);
+         let previous_size = self.current_size;
+         let previous_chain = std::mem::replace(&mut self.mip_chain, new_chain);
+         self.push_mip_chain_cache_entry(previous_size, previous_chain);
+@@ -300,7 +302,7 @@ const BLOOM_PASS_DECL: PassDecl = PassDecl {
+     ..PassDecl::EMPTY
+ };
+ 
+-impl PassNode<crate::renderer::wgpu::render_configs::RenderInputs> for BloomPass {
++impl PassNode<crate::renderer::wgpu::render_configs::RenderInputs> for BloomPassState {
+     fn decl(&self) -> &PassDecl {
+         &BLOOM_PASS_DECL
+     }
+@@ -310,7 +312,7 @@ impl PassNode<crate::renderer::wgpu::render_configs::RenderInputs> for BloomPass
+     }
+ 
+     fn resize(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, width: u32, height: u32) {
+-        BloomPass::resize(self, device, queue, width, height);
++        BloomPassState::resize(self, device, queue, width, height);
+     }
+ 
+     fn prepare(
+@@ -505,3 +507,66 @@ impl PassNode<crate::renderer::wgpu::render_configs::RenderInputs> for BloomPass
+         Ok(())
+     }
+ }
++
++/// Keeps the graph declaration available without allocating an unused effect.
++pub struct BloomPass {
++    state: Option<BloomPassState>,
++    size: (u32, u32),
++}
++impl BloomPass {
++    pub fn new(build: PassBuild, width: u32, height: u32) -> Self {
++        let _ = build;
++        Self {
++            state: None,
++            size: (width, height),
++        }
++    }
++}
++impl PassNode<crate::renderer::wgpu::render_configs::RenderInputs> for BloomPass {
++    fn decl(&self) -> &PassDecl {
++        &BLOOM_PASS_DECL
++    }
++    fn enabled(&self, configs: &crate::renderer::wgpu::render_configs::RenderInputs) -> bool {
++        configs.scene.active_view.bloom_enabled
++    }
++    fn prepare(
++        &mut self,
++        device: &wgpu::Device,
++        queue: &wgpu::Queue,
++        configs: &crate::renderer::wgpu::render_configs::RenderInputs,
++    ) {
++        if !self.enabled(configs) {
++            return;
++        }
++        let state = self.state.get_or_insert_with(|| {
++            let _span =
++                tracing::info_span!("initialize_deferred_effect", effect = "bloom").entered();
++            let composer = crate::renderer::wgpu::shader_compose::ShaderComposer::new();
++            let state = BloomPassState::new(device, &composer, self.size.0, self.size.1);
++
++            state
++        });
++        state.prepare(device, queue, configs);
++    }
++    fn resize(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, width: u32, height: u32) {
++        self.size = (width.max(1), height.max(1));
++        if let Some(state) = &mut self.state {
++            state.resize(device, queue, width, height);
++        }
++    }
++    fn invalidate_bind_groups(&mut self) {
++        if let Some(state) = &mut self.state {
++            state.invalidate_bind_groups();
++        }
++    }
++    fn execute<'r, 'e>(
++        &mut self,
++        context: PassExecutionContext<'r, 'e, crate::renderer::wgpu::render_configs::RenderInputs>,
++    ) -> crate::renderer::wgpu::rendergraph::Result<()> {
++        if let Some(state) = &mut self.state {
++            state.execute(context)
++        } else {
++            Ok(())
++        }
++    }
++}
+diff --git a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/passes/postprocess/depth_of_field.rs b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/passes/postprocess/depth_of_field.rs
+index 22e2209..1582d59 100644
+--- a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/passes/postprocess/depth_of_field.rs
++++ b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/passes/postprocess/depth_of_field.rs
+@@ -24,7 +24,7 @@ struct DoFParams {
+     padding: u32,
+ }
+ 
+-pub struct DepthOfFieldPass {
++struct DepthOfFieldPassState {
+     pipeline: wgpu::RenderPipeline,
+     coc_visualization_pipeline: wgpu::RenderPipeline,
+     bind_group_layout: wgpu::BindGroupLayout,
+@@ -35,11 +35,14 @@ pub struct DepthOfFieldPass {
+     height: u32,
+ }
+ 
+-impl DepthOfFieldPass {
+-    pub fn new(build: PassBuild, format: wgpu::TextureFormat, width: u32, height: u32) -> Self {
+-        let PassBuild {
+-            device, composer, ..
+-        } = build;
++impl DepthOfFieldPassState {
++    fn new(
++        device: &wgpu::Device,
++        composer: &crate::renderer::wgpu::shader_compose::ShaderComposer,
++        format: wgpu::TextureFormat,
++        width: u32,
++        height: u32,
++    ) -> Self {
+         let shader = composer.compile_wgsl(
+             device,
+             "depth_of_field.wgsl",
+@@ -139,7 +142,7 @@ const DEPTH_OF_FIELD_PASS_DECL: PassDecl = PassDecl {
+     ..PassDecl::EMPTY
+ };
+ 
+-impl PassNode<crate::renderer::wgpu::render_configs::RenderInputs> for DepthOfFieldPass {
++impl PassNode<crate::renderer::wgpu::render_configs::RenderInputs> for DepthOfFieldPassState {
+     fn decl(&self) -> &PassDecl {
+         &DEPTH_OF_FIELD_PASS_DECL
+     }
+@@ -250,3 +253,75 @@ impl PassNode<crate::renderer::wgpu::render_configs::RenderInputs> for DepthOfFi
+         Ok(())
+     }
+ }
++
++/// Keeps the graph declaration available without allocating an unused effect.
++pub struct DepthOfFieldPass {
++    state: Option<DepthOfFieldPassState>,
++    format: wgpu::TextureFormat,
++    size: (u32, u32),
++}
++impl DepthOfFieldPass {
++    pub fn new(build: PassBuild, format: wgpu::TextureFormat, width: u32, height: u32) -> Self {
++        let _ = build;
++        Self {
++            state: None,
++            format,
++            size: (width, height),
++        }
++    }
++}
++impl PassNode<crate::renderer::wgpu::render_configs::RenderInputs> for DepthOfFieldPass {
++    fn decl(&self) -> &PassDecl {
++        &DEPTH_OF_FIELD_PASS_DECL
++    }
++    fn enabled(&self, configs: &crate::renderer::wgpu::render_configs::RenderInputs) -> bool {
++        configs.scene.active_view.depth_of_field.enabled
++    }
++    fn prepare(
++        &mut self,
++        device: &wgpu::Device,
++        queue: &wgpu::Queue,
++        configs: &crate::renderer::wgpu::render_configs::RenderInputs,
++    ) {
++        if !self.enabled(configs) {
++            return;
++        }
++        let state = self.state.get_or_insert_with(|| {
++            let _span =
++                tracing::info_span!("initialize_deferred_effect", effect = "depth_of_field")
++                    .entered();
++            let composer = crate::renderer::wgpu::shader_compose::ShaderComposer::new();
++            let state = DepthOfFieldPassState::new(
++                device,
++                &composer,
++                self.format,
++                self.size.0,
++                self.size.1,
++            );
++
++            state
++        });
++        state.prepare(device, queue, configs);
++    }
++    fn resize(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, width: u32, height: u32) {
++        self.size = (width.max(1), height.max(1));
++        if let Some(state) = &mut self.state {
++            state.resize(device, queue, width, height);
++        }
++    }
++    fn invalidate_bind_groups(&mut self) {
++        if let Some(state) = &mut self.state {
++            state.invalidate_bind_groups();
++        }
++    }
++    fn execute<'r, 'e>(
++        &mut self,
++        context: PassExecutionContext<'r, 'e, crate::renderer::wgpu::render_configs::RenderInputs>,
++    ) -> crate::renderer::wgpu::rendergraph::Result<()> {
++        if let Some(state) = &mut self.state {
++            state.execute(context)
++        } else {
++            Ok(())
++        }
++    }
++}
+diff --git a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/passes/postprocess/fxaa.rs b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/passes/postprocess/fxaa.rs
+index 59abdf0..9bd7e89 100644
+--- a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/passes/postprocess/fxaa.rs
++++ b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/passes/postprocess/fxaa.rs
+@@ -17,7 +17,7 @@ const RELATIVE_THRESHOLD: f32 = 0.125;
+ const ABSOLUTE_THRESHOLD: f32 = 0.0312;
+ const SUBPIXEL: f32 = 0.75;
+ 
+-pub struct FxaaPass {
++struct FxaaPassState {
+     pipeline: wgpu::RenderPipeline,
+     bind_group_layout: wgpu::BindGroupLayout,
+     sampler: wgpu::Sampler,
+@@ -25,11 +25,12 @@ pub struct FxaaPass {
+     bind_group: Option<wgpu::BindGroup>,
+ }
+ 
+-impl FxaaPass {
+-    pub fn new(build: PassBuild, format: wgpu::TextureFormat) -> Self {
+-        let PassBuild {
+-            device, composer, ..
+-        } = build;
++impl FxaaPassState {
++    fn new(
++        device: &wgpu::Device,
++        composer: &crate::renderer::wgpu::shader_compose::ShaderComposer,
++        format: wgpu::TextureFormat,
++    ) -> Self {
+         let shader =
+             composer.compile_wgsl(device, "fxaa.wgsl", include_str!("../../shaders/fxaa.wgsl"));
+ 
+@@ -96,7 +97,7 @@ const FXAA_PASS_DECL: PassDecl = PassDecl {
+     ..PassDecl::EMPTY
+ };
+ 
+-impl PassNode<crate::renderer::wgpu::render_configs::RenderInputs> for FxaaPass {
++impl PassNode<crate::renderer::wgpu::render_configs::RenderInputs> for FxaaPassState {
+     fn decl(&self) -> &PassDecl {
+         &FXAA_PASS_DECL
+     }
+@@ -177,3 +178,68 @@ impl PassNode<crate::renderer::wgpu::render_configs::RenderInputs> for FxaaPass
+         Ok(())
+     }
+ }
++
++/// Keeps the graph declaration available without allocating an unused effect.
++pub struct FxaaPass {
++    state: Option<FxaaPassState>,
++    format: wgpu::TextureFormat,
++    size: (u32, u32),
++}
++impl FxaaPass {
++    pub fn new(build: PassBuild, format: wgpu::TextureFormat) -> Self {
++        let _ = build;
++        Self {
++            state: None,
++            format,
++            size: build.size,
++        }
++    }
++}
++impl PassNode<crate::renderer::wgpu::render_configs::RenderInputs> for FxaaPass {
++    fn decl(&self) -> &PassDecl {
++        &FXAA_PASS_DECL
++    }
++    fn enabled(&self, configs: &crate::renderer::wgpu::render_configs::RenderInputs) -> bool {
++        configs.settings.anti_aliasing == nightshade_render::data::config::AntiAliasing::Fxaa
++    }
++    fn prepare(
++        &mut self,
++        device: &wgpu::Device,
++        queue: &wgpu::Queue,
++        configs: &crate::renderer::wgpu::render_configs::RenderInputs,
++    ) {
++        if !self.enabled(configs) {
++            return;
++        }
++        let state = self.state.get_or_insert_with(|| {
++            let _span =
++                tracing::info_span!("initialize_deferred_effect", effect = "fxaa").entered();
++            let composer = crate::renderer::wgpu::shader_compose::ShaderComposer::new();
++            let state = FxaaPassState::new(device, &composer, self.format);
++
++            state
++        });
++        state.prepare(device, queue, configs);
++    }
++    fn resize(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, width: u32, height: u32) {
++        self.size = (width.max(1), height.max(1));
++        if let Some(state) = &mut self.state {
++            state.resize(device, queue, width, height);
++        }
++    }
++    fn invalidate_bind_groups(&mut self) {
++        if let Some(state) = &mut self.state {
++            state.invalidate_bind_groups();
++        }
++    }
++    fn execute<'r, 'e>(
++        &mut self,
++        context: PassExecutionContext<'r, 'e, crate::renderer::wgpu::render_configs::RenderInputs>,
++    ) -> crate::renderer::wgpu::rendergraph::Result<()> {
++        if let Some(state) = &mut self.state {
++            state.execute(context)
++        } else {
++            Ok(())
++        }
++    }
++}
+diff --git a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/passes/postprocess/taa.rs b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/passes/postprocess/taa.rs
+index 368826c..f1535f2 100644
+--- a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/passes/postprocess/taa.rs
++++ b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/passes/postprocess/taa.rs
+@@ -27,7 +27,7 @@ struct CameraHistory {
+ 
+ const HISTORY_BUDGET_BYTES: u64 = 128 * 1024 * 1024;
+ 
+-pub struct TaaPass {
++struct TaaPassState {
+     frame: u64,
+     resolve_pipeline: wgpu::RenderPipeline,
+     bind_group_layout: wgpu::BindGroupLayout,
+@@ -39,14 +39,13 @@ pub struct TaaPass {
+     dummy_velocity_view: wgpu::TextureView,
+ }
+ 
+-impl TaaPass {
+-    pub fn new(build: PassBuild, format: wgpu::TextureFormat) -> Self {
+-        let PassBuild {
+-            device,
+-            queue,
+-            composer,
+-            ..
+-        } = build;
++impl TaaPassState {
++    fn new(
++        device: &wgpu::Device,
++        queue: &wgpu::Queue,
++        composer: &crate::renderer::wgpu::shader_compose::ShaderComposer,
++        format: wgpu::TextureFormat,
++    ) -> Self {
+         let shader =
+             composer.compile_wgsl(device, "taa.wgsl", include_str!("../../shaders/taa.wgsl"));
+ 
+@@ -232,7 +231,7 @@ const TAA_PASS_DECL: PassDecl = PassDecl {
+     ..PassDecl::EMPTY
+ };
+ 
+-impl PassNode<crate::renderer::wgpu::render_configs::RenderInputs> for TaaPass {
++impl PassNode<crate::renderer::wgpu::render_configs::RenderInputs> for TaaPassState {
+     fn decl(&self) -> &PassDecl {
+         &TAA_PASS_DECL
+     }
+@@ -361,3 +360,72 @@ impl PassNode<crate::renderer::wgpu::render_configs::RenderInputs> for TaaPass {
+         Ok(())
+     }
+ }
++
++/// Keeps the graph declaration available without allocating an unused effect.
++pub struct TaaPass {
++    state: Option<TaaPassState>,
++    format: wgpu::TextureFormat,
++    size: (u32, u32),
++}
++impl TaaPass {
++    pub fn retain_cameras(&mut self, live: &std::collections::HashSet<nightshade::ecs::Entity>) {
++        if let Some(state) = &mut self.state {
++            state.retain_cameras(live);
++        }
++    }
++    pub fn new(build: PassBuild, format: wgpu::TextureFormat) -> Self {
++        let _ = build;
++        Self {
++            state: None,
++            format,
++            size: build.size,
++        }
++    }
++}
++impl PassNode<crate::renderer::wgpu::render_configs::RenderInputs> for TaaPass {
++    fn decl(&self) -> &PassDecl {
++        &TAA_PASS_DECL
++    }
++    fn enabled(&self, configs: &crate::renderer::wgpu::render_configs::RenderInputs) -> bool {
++        configs.settings.anti_aliasing == nightshade_render::data::config::AntiAliasing::Taa
++    }
++    fn prepare(
++        &mut self,
++        device: &wgpu::Device,
++        queue: &wgpu::Queue,
++        configs: &crate::renderer::wgpu::render_configs::RenderInputs,
++    ) {
++        if !self.enabled(configs) {
++            return;
++        }
++        let state = self.state.get_or_insert_with(|| {
++            let _span = tracing::info_span!("initialize_deferred_effect", effect = "taa").entered();
++            let composer = crate::renderer::wgpu::shader_compose::ShaderComposer::new();
++            let state = TaaPassState::new(device, queue, &composer, self.format);
++
++            state
++        });
++        state.prepare(device, queue, configs);
++    }
++    fn resize(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, width: u32, height: u32) {
++        self.size = (width.max(1), height.max(1));
++        if let Some(state) = &mut self.state {
++            state.resize(device, queue, width, height);
++        }
++    }
++    fn invalidate_bind_groups(&mut self) {
++        if let Some(state) = &mut self.state {
++            state.invalidate_bind_groups();
++        }
++    }
++    fn execute<'r, 'e>(
++        &mut self,
++        context: PassExecutionContext<'r, 'e, crate::renderer::wgpu::render_configs::RenderInputs>,
++    ) -> crate::renderer::wgpu::rendergraph::Result<()> {
++        if let Some(state) = &mut self.state {
++            state.execute(context)
++        } else {
++            Ok(())
++        }
++    }
++}
+diff --git a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/initialization.rs b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/initialization.rs
+--- a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/initialization.rs
++++ b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/initialization.rs
+@@ -207,6 +207,7 @@
+         )
+         .await?;
+         renderer.instance = Some(instance);
++        crate::renderer::wgpu::stagger::checkpoint("Nightshade GPU ready");
+         Ok(renderer)
+     }
+ 
+@@ -281,6 +282,7 @@
+         )
+         .await?;
+         renderer.instance = Some(instance);
++        crate::renderer::wgpu::stagger::checkpoint("Nightshade GPU ready");
+         renderer.set_owned_output(width.max(1), height.max(1))?;
+         Ok(renderer)
+     }
+@@ -396,10 +398,12 @@
+         } else {
+             crate::renderer::wgpu::material_texture_arrays::MaterialTextureArrays::new(&device)
+         };
++        crate::renderer::wgpu::stagger::checkpoint("Building Nightshade mip generator");
+         let mip_generator =
+             crate::renderer::wgpu::mip_generator::MipGenerator::new(&device, &shader_composer);
+ 
+         crate::renderer::wgpu::stagger::yield_to_event_loop(&queue).await;
++        crate::renderer::wgpu::stagger::checkpoint("Generating Nightshade BRDF lookup");
+         let (brdf_lut_texture, brdf_lut_view) =
+             brdf_lut::generate_brdf_lut(&device, &shader_composer, &queue);
+ 
+@@ -692,7 +696,7 @@
+         };
+ 
+         crate::renderer::wgpu::stagger::yield_to_event_loop(&queue).await;
+-        crate::renderer::wgpu::stagger::checkpoint("Building Nightshade bloom pipelines");
++        crate::renderer::wgpu::stagger::checkpoint("Registering deferred Nightshade bloom");
+         let bloom_pass = passes::BloomPass::new(build, initial_width.max(1), initial_height.max(1));
+         render_graph_add_pass(
+             &mut graph,
+@@ -700,7 +704,7 @@
+             &[("hdr", scene_color_id), ("bloom", bloom_texture_id)],
+         )?;
+ 
+-        crate::renderer::wgpu::stagger::checkpoint("Building Nightshade depth-of-field pipelines");
++        crate::renderer::wgpu::stagger::checkpoint("Registering deferred Nightshade depth of field");
+         let dof_pass = passes::DepthOfFieldPass::new(
+             build,
+             hdr_format,
+@@ -735,7 +739,7 @@
+         )?;
+ 
+         crate::renderer::wgpu::stagger::yield_to_event_loop(&queue).await;
+-        crate::renderer::wgpu::stagger::checkpoint("Building Nightshade temporal antialiasing pipelines");
++        crate::renderer::wgpu::stagger::checkpoint("Registering deferred Nightshade TAA");
+         let taa_pass = passes::TaaPass::new(build, surface_format);
+         render_graph_add_pass(
+             &mut graph,
+@@ -748,7 +752,7 @@
+             ],
+         )?;
+ 
+-        crate::renderer::wgpu::stagger::checkpoint("Building Nightshade FXAA pipelines");
++        crate::renderer::wgpu::stagger::checkpoint("Registering deferred Nightshade FXAA");
+         let fxaa_pass = passes::FxaaPass::new(build, surface_format);
+         render_graph_add_pass(
+             &mut graph,
+diff --git a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/stagger.rs b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/stagger.rs
+--- a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/stagger.rs
++++ b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/stagger.rs
+@@ -58,7 +58,16 @@
+     #[cfg(target_arch = "wasm32")]
+     renderer_checkpoint("starting", message, wasm_bindgen::memory());
+     #[cfg(not(target_arch = "wasm32"))]
+-    let _ = message;
++    STARTUP_CHECKPOINT.with(|previous| {
++        let mut previous = previous.borrow_mut();
++        let now = std::time::Instant::now();
++        if let Some((stage, started)) = previous.take() {
++            tracing::info!(stage, elapsed_ms = now.duration_since(started).as_secs_f64() * 1000.0, "Nightshade renderer startup");
++        }
++        if message != "Nightshade GPU ready" {
++            *previous = Some((message.to_owned(), now));
++        }
++    });
+ }
+ 
+ pub fn report_error(message: &str) {
+@@ -74,3 +83,8 @@
+     #[cfg(not(target_arch = "wasm32"))]
+     { false }
+ }
++
++#[cfg(not(target_arch = "wasm32"))]
++thread_local! {
++    static STARTUP_CHECKPOINT: std::cell::RefCell<Option<(String, std::time::Instant)>> = const { std::cell::RefCell::new(None) };
++}

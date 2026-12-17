@@ -8,7 +8,7 @@ The editor, demos and rendering helpers default to Vulkan with GPU sharing on su
 
 ## Build and run
 
-The music application lives in its own repository: [gpui-rustel](https://github.com/davehorner/gpui-rustel). It uses this project’s renderer and presentation components.
+The music application lives in its own repository: [gpui-rustel](https://github.com/davehorner/gpui-rustel). It uses this projectÃ¢â‚¬â„¢s renderer and presentation components.
 
 Requires Rust 1.100.0, Windows SDK/MSVC C++ build tools and `just`. `basis-universal-sys` and `meshopt` compile native C++ upstream dependencies. All application and integration code is Rust.
 
@@ -40,13 +40,15 @@ In the editor, left-click picks; dragging a selected object uses the active Move
 | --- | --- | --- |
 | Nightshade trunk | `630c74c973f1f1e047123f2fb3090be5a26ba6b9` | Patched local submodule, including `apps/viewer` reference |
 | Zed trunk | `2664a0aa1eae5dabf8f8273c03f88d53061ca7dc` | Inspected reference checkout |
-| gpui-component / gpui-kit | `82f1c1dc1f2970d93f1adfe10cbd772516c21ce7` | Local submodule; current upstream facade is `gpui-kit` |
-| Compatible GPUI snapshot | `gpui-pre-* =0.3.14`, Zed `f126950f9d3b62666f97437ae5d4ccac2272c4db` | Exact family required by the component pin |
-| wgpu | `29.0.4` in Cargo.lock | Nightshade backend; DX12, Vulkan and Metal compiled upstream |
+| GPUI Kit | `1.0.0` from crates.io | Component facade, base and bundled assets |
+| Official GPUI | `=0.3.0`, source `531fd5df2f7fb9c6f8406f885c5254dfa5755ba9` | Registry family with local core/D3D11/wgpu renderer patches |
+| wgpu / naga | `31.0.1` in Cargo.lock | Shared version for Nightshade and the GPUI web renderer |
 
 Nightshade declares Rust 1.98 minimum; inspected Zed trunk pins 1.100.0. This workspace uses 1.100.0. GPUI Windows uses D3D11, not D3D12. `windows-shared` explicitly requests Nightshade DX12; `vulkan-shared` retains Vulkan rendering. Readback explicitly defaults to Vulkan. `WGPU_BACKEND` remains an explicit renderer override, for example `dx12` or `metal`; Windows GPU sharing requires a matching adapter and supports Vulkan or DX12. GPUI's Windows compositor continues to use D3D11.
 
-GPUI snapshot packages are exported upstream sources under `upstream/gpui-snapshot`, with licenses intact and two patched packages selected by `[patch.crates-io]`. Other GPUI snapshot crates remain exact registry packages, locked with checksums. Do not replace them with Zed trunk independently: gpui-component's exact snapshot contract matters. Zed trunk's wgpu Git dependency is not unified with Nightshade's wgpu; these are separate rendering devices.
+Official GPUI 0.3.0 packages are exported under `upstream/gpui-official`, with licenses and registry source metadata intact. Root Cargo patches select the core, D3D11 renderer and wgpu renderer exports. GPUI Kit 1.0 pins the official GPUI family exactly; its legacy `gpui-pre` feature name now selects official GPUI. The old `gpui-snapshot`, `wgpu-web-compat`, Zed and component checkouts are historical references and are not selected by the build.
+
+The workspace explicitly leaves Kit's new `web-threads` default disabled to retain the single-threaded browser backend. The application uses `windows` 0.101; a narrow `windows-interop` 0.62 dependency bridges the COM types exposed by GPUI and wgpu-hal. Cloned COM references and owned NT handles cross that boundary with their ownership preserved. See [dependency migration](docs/dependency-upgrade.md).
 
 ## Integration and verification
 
@@ -73,11 +75,11 @@ python web/build.py
 python -m http.server 18767 --directory target/nightshade-web
 ```
 
-Open http://localhost:18767/ with a WebGPU-capable browser. Optional `?model=HTTPS_URL` loads a remote glTF/GLB through the original viewer loader. Browser filesystem paths, native MCP HTTP serving and Windows GPU sharing are unavailable. Remote assets need CORS. The browser app uses GPUI’s single-threaded web backend and needs HTTPS for WebGPU; it does not block startup on cross-origin-isolation service-worker registration.
+Open http://localhost:18767/ with a WebGPU-capable browser. Optional `?model=HTTPS_URL` loads a remote glTF/GLB through the original viewer loader. Browser filesystem paths, native MCP HTTP serving and Windows GPU sharing are unavailable. Remote assets need CORS. The browser app uses GPUIÃ¢â‚¬â„¢s single-threaded web backend and needs HTTPS for WebGPU; it does not block startup on cross-origin-isolation service-worker registration.
 
 The `Publish WASM to GitHub Pages` workflow builds from pinned source dependencies and deploys after pushes to main/master or manual dispatch. Site: https://davehorner.github.io/gpui-nightshade/.
 
-The browser build includes a compatibility copy of wgpu 29.0.4 whose internal WebGPU enum bindings are private to Rust. This lets Nightshade’s wgpu 29 and GPUI’s wgpu 30 coexist in one WASM module without duplicate JavaScript exports; upstream licenses and Rust APIs are retained.
+The browser build uses one wgpu 31.0.1 dependency for Nightshade and GPUI, so the old duplicate-JavaScript-export compatibility copy is no longer needed. The GPUI browser atlas retains a bounded pool of empty textures for readback-frame reuse, including the dedicated image allocations introduced in GPUI 0.3.
 
 ### Mobile startup diagnostics
 
@@ -103,15 +105,16 @@ atlas eviction is unchanged.
 Startup waits for GPU rendering completion before copying the first frame, so
 a rendering failure is reported separately from copy/readback.
 
-Mobile browsers and `?safe=1` select a compact material profile; the full
-profile remains available explicitly.
+Browsers default to full material rendering. Use `?materials=compact` (or
+`?safe=1`) to opt into the faster compact profile. `?materials=full` explicitly
+selects full rendering, including on mobile.
 The profile retains skinning/morphs, vertex/instance colors, base and emissive
 textures, alpha mask/dither/blend, geometric normals and up to four diffuse
 point/spot/directional lights. It uses simple ambient lighting; normal/occlusion
 maps, PBR reflections, IBL, light cookies and advanced material lobes are omitted
-to reduce fragment compilation complexity. Desktop browsers and native apps keep
+to reduce fragment compilation complexity. Native apps keep
 the full shaders. `?materials=compact` or `?materials=full` overrides the browser
-selection; diagnostics record when mobile material shaders are selected.
+selection; diagnostics record when compact material shaders are selected.
 
 `mesh-check.html` reproduces the captured compact opaque mesh pipeline without
 WASM/audio and compares actual vertex/fragment stages, target state and sampler

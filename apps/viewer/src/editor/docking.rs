@@ -256,7 +256,12 @@ mod tests {
     struct Builder;
     impl PanelBuilder for Builder {
         fn build(&mut self, state: &PanelState, _: &PanelInfo) -> PanelId {
-            PanelId::from_u64(if state.panel_name == "Viewport" { 1 } else { 2 })
+            PanelId::from_u64(match state.panel_name.as_str() {
+                "Viewport" => 1,
+                "Inspector" => 2,
+                "Scene" => 3,
+                _ => panic!("unexpected test panel"),
+            })
         }
     }
     #[test]

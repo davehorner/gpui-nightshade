@@ -14,12 +14,12 @@ test:
     cargo test --workspace --locked
 
 test-core:
-    cargo test --manifest-path upstream/nightshade/Cargo.toml -p viewer --lib core::tests --locked --target-dir target/upstream-check
+    cargo test -p viewer --lib core::tests --locked
 
 test-gpu:
     cargo test -p gpui-nightshade --locked -- --include-ignored --test-threads=1
     cargo test -p gpui-nightshade-components --locked -- --include-ignored --test-threads=1
-    cargo test -p gpui-pre-windows external_eviction_retains_import_until_consumer_completion --locked -- --ignored --test-threads=1
+    cargo test -p gpui_renderer_d3d11 external_eviction_retains_import_until_consumer_completion --locked -- --ignored --test-threads=1
 
 test-shared frames="1200" port="19790":
     cargo build -p gpui-nightshade-viewer --locked

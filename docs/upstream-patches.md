@@ -46,3 +46,50 @@ This is a source/lifetime self-review and runtime validation on one adapter. Ind
 `0006-poll-external-image-retirement.patch` adds a default nonblocking atlas retirement hook and `Window::poll_external_images()`. The Windows atlas releases only GPU-complete imports through it; a window-bound viewport polling task drives the hook even without a draw. This breaks the frame-pool/redraw scheduling cycle without an extra pixel copy or UI-thread GPU wait. The native eviction regression verifies release through the public hook without a subsequent render/import.
 
 `0007-presentation-benchmark-events.patch` adds opt-in QPC-timestamped successful Present-return events under `GPUI_NIGHTSHADE_BENCHMARK`. It measures CPU API submission, not scanout or GPU completion. Matching integration hooks track unique published/adopted scene frames. See [presentation benchmark](presentation-benchmark.md).
+
+
+Nightshade `0011-deferred-effects-startup.patch` defers bloom, depth-of-field,
+TAA and FXAA shader compilation and GPU resources until each pass is enabled.
+Graph declarations and enable predicates remain available before allocation;
+initialized resources are retained across toggles. First activation can incur
+compilation latency. The GPU regression resizes before activation, switches AA,
+toggles effects and verifies rendered pixels.
+
+Native renderer checkpoints log the preceding stage duration at info level.
+The embedded viewer also logs composition, renderer construction, offscreen
+initialization and first render durations (including total time to first render).
+Use `$env:RUST_LOG='info'` when launching the viewer to inspect the measurements.
+These timings end at rendering submission, not first display presentation or
+completion of asynchronous model loading. Compare repeated launches of the same
+built executable, scene, backend and settings; keep cold and warm runs separate.
+
+
+Nightshade `0012-browser-material-selection.patch` defaults browsers to full material
+rendering, with compact shaders available through `?materials=compact` or
+`?safe=1`. Compact mode trades advanced PBR effects for startup speed; native
+material selection is unchanged. The root
+web profile also optimizes `naga`/`naga_oil`. See the browser measurements in
+[startup performance](startup-performance.md).
+
+
+## Current dependency migration (2026-12-17)
+
+The historical GPUI patches above describe the 0.3.14 snapshot integration.
+The active exports now live in `upstream/gpui-official`: official `gpui`,
+`gpui_renderer_d3d11` and `gpui_renderer_wgpu` 0.3.0 from Zed GPUI commit
+`531fd5df2f7fb9c6f8406f885c5254dfa5755ba9`. GPUI Kit 1.0.0 comes from crates.io.
+`patches/gpui/0008-official-gpui-0.3.patch` is the consolidated delta against
+those pristine published packages, not an extra patch to apply after 0001–0007.
+It carries external-image import, fence synchronization, eviction retirement,
+nonblocking retirement polling, opt-in presentation timings and bounded browser
+atlas reuse into the new renderer crates. Dedicated browser image textures are
+reused only while empty; at most three empty textures per kind are retained.
+
+Nightshade `0013-wgpu31-math.patch` migrates rendering to wgpu/naga 31 and
+nalgebra 0.35 / nalgebra-glm 0.21. The naga_oil 0.23 local export is still needed:
+the published 0.23 package targets naga 30. The enum2schema export aligns its
+optional nalgebra-glm implementation with 0.21. Licenses remain in both exports.
+`0014-latest-dependencies.patch` updates the embedded viewer's HTTP/executor
+dependencies and handles fallible wgpu 31 mapped-buffer views in proximity,
+acoustics and cubemap readback. The consolidated Nightshade patch is regenerated
+against the pinned source so initialization and its reverse check are idempotent.

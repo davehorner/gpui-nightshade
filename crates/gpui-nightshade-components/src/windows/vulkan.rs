@@ -1,5 +1,5 @@
 //! Vulkan copies into shared D3D allocations; no pixel staging or CPU mapping.
-use super::completed_at_least;
+use super::{completed_at_least, shared_handle};
 use ash::vk;
 use gpui_nightshade::{presentation::FrameId, wgpu};
 use gpui_windows::shared_texture::{SharedFrameOwner, SharedHandle, SharedTexture};
@@ -231,19 +231,13 @@ impl VulkanRing {
             let consumed: ID3D12Fence =
                 unsafe { dx_device.CreateFence(0, D3D12_FENCE_FLAG_SHARED) }?;
             let texture_handle = Arc::new(unsafe {
-                SharedHandle::from_owned(
-                    dx_device.CreateSharedHandle(&resource, None, 0x10000000, None)?,
-                )
+                shared_handle(dx_device.CreateSharedHandle(&resource, None, 0x10000000, None)?)
             });
             let ready_handle = Arc::new(unsafe {
-                SharedHandle::from_owned(
-                    dx_device.CreateSharedHandle(&ready, None, 0x10000000, None)?,
-                )
+                shared_handle(dx_device.CreateSharedHandle(&ready, None, 0x10000000, None)?)
             });
             let consumed_handle = Arc::new(unsafe {
-                SharedHandle::from_owned(
-                    dx_device.CreateSharedHandle(&consumed, None, 0x10000000, None)?,
-                )
+                shared_handle(dx_device.CreateSharedHandle(&consumed, None, 0x10000000, None)?)
             });
             let mut external_info = vk::ExternalMemoryImageCreateInfo::default()
                 .handle_types(vk::ExternalMemoryHandleTypeFlags::D3D12_RESOURCE);
@@ -549,10 +543,17 @@ mod tests {
         presentation::{AlphaMode, readback::ReadbackRing},
     };
     use std::time::{Duration, Instant};
-    use windows::{
+    use windows_interop::{
         Win32::{
-            Foundation::HMODULE,
-            Graphics::{Direct3D::*, Direct3D11::*},
+            Foundation::{HMODULE, LUID},
+            Graphics::{
+                Direct3D::*,
+                Direct3D11::*,
+                Dxgi::{
+                    Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC},
+                    CreateDXGIFactory2, DXGI_CREATE_FACTORY_FLAGS, IDXGIAdapter, IDXGIFactory4,
+                },
+            },
         },
         core::Interface,
     };

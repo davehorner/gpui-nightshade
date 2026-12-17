@@ -1,0 +1,76 @@
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -84,7 +84,7 @@
+ kira = "0.12.4"
+ ruzstd = "0.9.0"
+ mint = "0.5"
+-pollster = "0.4"
++pollster = "1.0.3"
+ nalgebra = { version = "0.35.0", features = ["serde-serialize"] }
+ nalgebra-glm = { version = "0.21.0", features = ["convert-bytemuck"] }
+ nightshade = { path = "crates/nightshade" }
+@@ -222,7 +222,7 @@
+ steamworks = "0.13"
+ steamworks-sys = "0.13"
+ noise = "0.9"
+-ehttp = "0.7"
++ehttp = "0.8"
+ tiny_http = "0.12"
+ rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "tokio"] }
+ zip = { version = "8", default-features = false, features = ["deflate"] }
+--- a/crates/plugins/draw/nightshade-wgpu-near/src/systems/near.rs
++++ b/crates/plugins/draw/nightshade-wgpu-near/src/systems/near.rs
+@@ -227,7 +227,15 @@
+         return;
+     };
+     {
+-        let view = parts.staging.slice(..).get_mapped_range();
++        let view = match parts.staging.slice(..).get_mapped_range() {
++            Ok(view) => view,
++            Err(_) => {
++                parts.staging.unmap();
++                gpu.pending = false;
++                gpu.ready.store(false, Ordering::Relaxed);
++                return;
++            }
++        };
+         let read: &[f32] = bytemuck::cast_slice(&view);
+         let asked = gpu.tags.len();
+         answers.answers.clear();
+--- a/crates/plugins/draw/nightshade-wgpu-acoustics/src/systems/acoustics.rs
++++ b/crates/plugins/draw/nightshade-wgpu-acoustics/src/systems/acoustics.rs
+@@ -241,7 +241,15 @@
+             return;
+         };
+         let slice = parts.staging.slice(..);
+-        let data = slice.get_mapped_range();
++        let data = match slice.get_mapped_range() {
++            Ok(data) => data,
++            Err(_) => {
++                parts.staging.unmap();
++                gpu.pending = false;
++                gpu.ready.store(false, Ordering::Relaxed);
++                return;
++            }
++        };
+         let words: Vec<u32> = data
+             .as_chunks::<4>()
+             .0
+--- a/crates/plugins/draw/nightshade-wgpu-sky/src/systems/envmap_filter.rs
++++ b/crates/plugins/draw/nightshade-wgpu-sky/src/systems/envmap_filter.rs
+@@ -81,7 +81,14 @@
+         std::thread::sleep(std::time::Duration::from_millis(1));
+     }
+ 
+-    let data = buffer_slice.get_mapped_range();
++    let data = match buffer_slice.get_mapped_range() {
++        Ok(data) => data,
++        Err(error) => {
++            eprintln!("Cubemap readback failed: {error}");
++            staging_buffer.unmap();
++            return;
++        }
++    };
+ 
+     let face_names = ["+X", "-X", "+Y", "-Y", "+Z", "-Z"];
+ 

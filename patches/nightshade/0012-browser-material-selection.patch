@@ -1,0 +1,36 @@
+diff --git a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/stagger.rs b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/stagger.rs
+--- a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/stagger.rs
++++ b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/stagger.rs
+@@ -46,7 +46,7 @@
+ 
+ // Persist the last renderer checkpoint outside WASM, even if a browser process dies.
+ #[cfg(target_arch = "wasm32")]
+-#[wasm_bindgen::prelude::wasm_bindgen(inline_js = "export function rendererCheckpoint(stage,message,memory) { window.dispatchEvent(new CustomEvent('nightshade-stage',{detail:{stage,message,wasmMemoryBytes:memory.buffer.byteLength}})); } export function compactMaterials() { const p=new URLSearchParams(location.search); const mode=p.get('materials'); return mode==='compact'||(mode!=='full'&&(/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent)||p.has('safe'))); }")]
++#[wasm_bindgen::prelude::wasm_bindgen(inline_js = "export function rendererCheckpoint(stage,message,memory) { window.dispatchEvent(new CustomEvent('nightshade-stage',{detail:{stage,message,wasmMemoryBytes:memory.buffer.byteLength}})); } export function compactMaterials() { const p=new URLSearchParams(location.search); const mode=p.get('materials'); return mode==='compact'||(mode!=='full'&&p.has('safe')); }")]
+ extern "C" {
+     #[wasm_bindgen::prelude::wasm_bindgen(js_name=compactMaterials)]
+     fn compact_materials() -> bool;
+diff --git a/crates/plugins/draw/nightshade-wgpu-geometry/src/systems/geometry/mesh/pass/constructor.rs b/crates/plugins/draw/nightshade-wgpu-geometry/src/systems/geometry/mesh/pass/constructor.rs
+--- a/crates/plugins/draw/nightshade-wgpu-geometry/src/systems/geometry/mesh/pass/constructor.rs
++++ b/crates/plugins/draw/nightshade-wgpu-geometry/src/systems/geometry/mesh/pass/constructor.rs
+@@ -56,7 +56,7 @@
+             .enabled
+             .then_some(bindless_config.max_textures);
+         let compact = nightshade_wgpu::backend::stagger::use_compact_materials();
+-        if compact { nightshade_wgpu::backend::stagger::checkpoint("Using mobile material shaders"); }
++        if compact { nightshade_wgpu::backend::stagger::checkpoint("Using compact material shaders"); }
+         let mut material_shader_defs = Vec::new();
+         if bindless_config.enabled { material_shader_defs.push(("BINDLESS", naga_oil::compose::ShaderDefValue::Bool(true))); }
+         if compact { material_shader_defs.push(("WEB_COMPAT", naga_oil::compose::ShaderDefValue::Bool(true))); }
+diff --git a/crates/plugins/draw/nightshade-wgpu-geometry/src/systems/geometry/skinned_mesh/pass/constructor.rs b/crates/plugins/draw/nightshade-wgpu-geometry/src/systems/geometry/skinned_mesh/pass/constructor.rs
+--- a/crates/plugins/draw/nightshade-wgpu-geometry/src/systems/geometry/skinned_mesh/pass/constructor.rs
++++ b/crates/plugins/draw/nightshade-wgpu-geometry/src/systems/geometry/skinned_mesh/pass/constructor.rs
+@@ -45,7 +45,7 @@
+             .enabled
+             .then_some(bindless_config.max_textures);
+         let compact = nightshade_wgpu::backend::stagger::use_compact_materials();
+-        if compact { nightshade_wgpu::backend::stagger::checkpoint("Using mobile material shaders"); }
++        if compact { nightshade_wgpu::backend::stagger::checkpoint("Using compact material shaders"); }
+         let mut material_shader_defs = Vec::new();
+         if bindless_config.enabled { material_shader_defs.push(("BINDLESS", naga_oil::compose::ShaderDefValue::Bool(true))); }
+         if compact { material_shader_defs.push(("WEB_COMPAT", naga_oil::compose::ShaderDefValue::Bool(true))); }

@@ -1,0 +1,130 @@
+{
+  "browser": "Chrome/157.0.8103.79",
+  "mode": "full in both variants; original web compiler vs optimized naga/naga_oil; 3 alternating pairs after warmup",
+  "summary": {
+    "before": {
+      "medianMs": 10357.899999976158,
+      "minMs": 9234.899999976158,
+      "maxMs": 10542
+    },
+    "after": {
+      "medianMs": 9351.199999928474,
+      "minMs": 9251.5,
+      "maxMs": 9643.300000071526
+    }
+  },
+  "rows": [
+    {
+      "label": "before",
+      "index": 0,
+      "warmup": true,
+      "readyMs": 11959.800000071526,
+      "bootHidden": true,
+      "canvas": true,
+      "wasmResources": [
+        {
+          "duration": 195.70000004768372,
+          "bytes": 49749643
+        }
+      ]
+    },
+    {
+      "label": "after",
+      "index": 0,
+      "warmup": true,
+      "readyMs": 10296.699999928474,
+      "bootHidden": true,
+      "canvas": true,
+      "wasmResources": [
+        {
+          "duration": 218.60000002384186,
+          "bytes": 48964697
+        }
+      ]
+    },
+    {
+      "label": "after",
+      "index": 1,
+      "warmup": false,
+      "readyMs": 9643.300000071526,
+      "bootHidden": true,
+      "canvas": true,
+      "wasmResources": [
+        {
+          "duration": 196.80000007152557,
+          "bytes": 48964697
+        }
+      ]
+    },
+    {
+      "label": "before",
+      "index": 1,
+      "warmup": false,
+      "readyMs": 10542,
+      "bootHidden": true,
+      "canvas": true,
+      "wasmResources": [
+        {
+          "duration": 201,
+          "bytes": 49749643
+        }
+      ]
+    },
+    {
+      "label": "before",
+      "index": 2,
+      "warmup": false,
+      "readyMs": 10357.899999976158,
+      "bootHidden": true,
+      "canvas": true,
+      "wasmResources": [
+        {
+          "duration": 267.39999997615814,
+          "bytes": 49749643
+        }
+      ]
+    },
+    {
+      "label": "after",
+      "index": 2,
+      "warmup": false,
+      "readyMs": 9251.5,
+      "bootHidden": true,
+      "canvas": true,
+      "wasmResources": [
+        {
+          "duration": 170.89999997615814,
+          "bytes": 48964697
+        }
+      ]
+    },
+    {
+      "label": "after",
+      "index": 3,
+      "warmup": false,
+      "readyMs": 9351.199999928474,
+      "bootHidden": true,
+      "canvas": true,
+      "wasmResources": [
+        {
+          "duration": 194.90000009536743,
+          "bytes": 48964697
+        }
+      ]
+    },
+    {
+      "label": "before",
+      "index": 3,
+      "warmup": false,
+      "readyMs": 9234.899999976158,
+      "bootHidden": true,
+      "canvas": true,
+      "wasmResources": [
+        {
+          "duration": 179.29999995231628,
+          "bytes": 49749643
+        }
+      ]
+    }
+  ]
+}

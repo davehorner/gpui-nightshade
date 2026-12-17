@@ -23,6 +23,7 @@ fn asynchronous_ring_alignment_channels_backpressure_and_latest_frame() {
         format: wgpu::TextureFormat::Bgra8Unorm,
         usage: wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let mut ring = ReadbackRing::new(
         &device,
@@ -73,4 +74,65 @@ fn asynchronous_ring_alignment_channels_backpressure_and_latest_frame() {
     assert_eq!(ring.in_flight(), 0);
     assert_eq!(ring.dropped, 3);
     assert_eq!(ring.allocated_bytes(), 512 * 2 * 3);
+}
+
+#[test]
+#[ignore = "requires a working native GPU adapter"]
+fn deferred_effects_enable_after_resize_and_survive_toggling() {
+    use gpui_nightshade::host::{SceneHost, ViewportHost};
+    use nightshade_render::data::config::AntiAliasing;
+    let mut host = pollster::block_on(SceneHost::cube(96, 64)).unwrap();
+    // The cube starts with bloom/DoF disabled and FXAA enabled. Resize before
+    // activating the other effects to exercise deferred resource dimensions.
+    host.resize(128, 96).unwrap();
+    for aa in [
+        AntiAliasing::Taa,
+        AntiAliasing::Off,
+        AntiAliasing::Fxaa,
+        AntiAliasing::Taa,
+    ] {
+        host.scene.settings.anti_aliasing = aa;
+        host.scene.settings.bloom_enabled = aa != AntiAliasing::Off;
+        host.scene.settings.depth_of_field.enabled = aa != AntiAliasing::Off;
+        host.render().unwrap();
+        host.render().unwrap();
+        host.renderer
+            .device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .unwrap();
+    }
+    let renderer = &host.renderer;
+    let mut ring = ReadbackRing::new(
+        &renderer.device,
+        128,
+        96,
+        0,
+        renderer.surface_format,
+        AlphaMode::Opaque,
+        2,
+    )
+    .unwrap();
+    ring.enqueue(
+        &renderer.device,
+        &renderer.queue,
+        renderer.external_output.as_ref().unwrap(),
+        0,
+    )
+    .unwrap();
+    renderer
+        .device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .unwrap();
+    let frame = ring.take_latest().unwrap();
+    assert_eq!(frame.rgba.len(), 128 * 96 * 4);
+    let first = &frame.rgba[..4];
+    assert!(
+        frame
+            .rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|pixel| pixel != first),
+        "scene must contain rendered geometry"
+    );
 }

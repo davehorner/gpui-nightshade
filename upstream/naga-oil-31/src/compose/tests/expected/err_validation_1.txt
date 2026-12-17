@@ -1,0 +1,8 @@
+error: expected `f32`, found `u32`
+  ┌─ tests/error_test/wgsl_valid_err.wgsl:8:12
+  │
+8 │     return 1u;
+  │            ^^ this expression has type `u32`
+  │
+  = expected `f32`, found `u32`
+

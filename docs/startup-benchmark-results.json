@@ -1,0 +1,239 @@
+{
+  "hardware": "NVIDIA GeForce RTX 4080",
+  "backend": "Vulkan",
+  "resolution": [
+    640,
+    480
+  ],
+  "profile": "dev; application opt-level 0; after uses opt-level 3 for naga and naga_oil",
+  "scope": "viewer core, no model argument, no agent, no persisted settings or remote catalogs; excludes GPUI and compilation",
+  "method": "8 alternating process pairs after one warmup pair, same deferred source in both variants",
+  "results": [
+    {
+      "submitted_ms": 10855.692,
+      "completed_ms": 10892.606,
+      "readback_ms": 10909.958,
+      "pixel_hash": "c1a0aed562d98a02",
+      "label": "before",
+      "iteration": 0,
+      "process_ms": 12120.171699905768,
+      "warmup": true
+    },
+    {
+      "submitted_ms": 10627.153,
+      "completed_ms": 10657.109,
+      "readback_ms": 10675.76,
+      "pixel_hash": "c1a0aed562d98a02",
+      "label": "after",
+      "iteration": 0,
+      "process_ms": 11929.10229996778,
+      "warmup": true
+    },
+    {
+      "submitted_ms": 1952.641,
+      "completed_ms": 1983.291,
+      "readback_ms": 2003.051,
+      "pixel_hash": "c1a0aed562d98a02",
+      "label": "after",
+      "iteration": 1,
+      "process_ms": 2247.0670000184327,
+      "warmup": false
+    },
+    {
+      "submitted_ms": 3431.988,
+      "completed_ms": 3462.296,
+      "readback_ms": 3477.575,
+      "pixel_hash": "c1a0aed562d98a02",
+      "label": "before",
+      "iteration": 1,
+      "process_ms": 3691.5680000092834,
+      "warmup": false
+    },
+    {
+      "submitted_ms": 3879.732,
+      "completed_ms": 3899.532,
+      "readback_ms": 3921.964,
+      "pixel_hash": "c1a0aed562d98a02",
+      "label": "before",
+      "iteration": 2,
+      "process_ms": 4199.399800039828,
+      "warmup": false
+    },
+    {
+      "submitted_ms": 2222.993,
+      "completed_ms": 2247.065,
+      "readback_ms": 2269.46,
+      "pixel_hash": "c1a0aed562d98a02",
+      "label": "after",
+      "iteration": 2,
+      "process_ms": 2530.375699978322,
+      "warmup": false
+    },
+    {
+      "submitted_ms": 2153.737,
+      "completed_ms": 2169.215,
+      "readback_ms": 2188.169,
+      "pixel_hash": "c1a0aed562d98a02",
+      "label": "after",
+      "iteration": 3,
+      "process_ms": 2397.9189000092447,
+      "warmup": false
+    },
+    {
+      "submitted_ms": 3308.747,
+      "completed_ms": 3320.743,
+      "readback_ms": 3336.94,
+      "pixel_hash": "c1a0aed562d98a02",
+      "label": "before",
+      "iteration": 3,
+      "process_ms": 3553.487000055611,
+      "warmup": false
+    },
+    {
+      "submitted_ms": 3376.769,
+      "completed_ms": 3395.078,
+      "readback_ms": 3410.975,
+      "pixel_hash": "c1a0aed562d98a02",
+      "label": "before",
+      "iteration": 4,
+      "process_ms": 3723.114100052044,
+      "warmup": false
+    },
+    {
+      "submitted_ms": 1854.352,
+      "completed_ms": 1879.653,
+      "readback_ms": 1902.733,
+      "pixel_hash": "c1a0aed562d98a02",
+      "label": "after",
+      "iteration": 4,
+      "process_ms": 2213.0917999893427,
+      "warmup": false
+    },
+    {
+      "submitted_ms": 2104.347,
+      "completed_ms": 2128.412,
+      "readback_ms": 2146.657,
+      "pixel_hash": "c1a0aed562d98a02",
+      "label": "after",
+      "iteration": 5,
+      "process_ms": 2380.3430998232216,
+      "warmup": false
+    },
+    {
+      "submitted_ms": 3387.744,
+      "completed_ms": 3413.064,
+      "readback_ms": 3428.719,
+      "pixel_hash": "c1a0aed562d98a02",
+      "label": "before",
+      "iteration": 5,
+      "process_ms": 3638.983500190079,
+      "warmup": false
+    },
+    {
+      "submitted_ms": 3903.983,
+      "completed_ms": 3917.829,
+      "readback_ms": 3937.89,
+      "pixel_hash": "c1a0aed562d98a02",
+      "label": "before",
+      "iteration": 6,
+      "process_ms": 4103.795000119135,
+      "warmup": false
+    },
+    {
+      "submitted_ms": 2193.964,
+      "completed_ms": 2218.439,
+      "readback_ms": 2237.666,
+      "pixel_hash": "c1a0aed562d98a02",
+      "label": "after",
+      "iteration": 6,
+      "process_ms": 3431.2239000573754,
+      "warmup": false
+    },
+    {
+      "submitted_ms": 1715.434,
+      "completed_ms": 1737.701,
+      "readback_ms": 1756.939,
+      "pixel_hash": "c1a0aed562d98a02",
+      "label": "after",
+      "iteration": 7,
+      "process_ms": 1979.4134001713246,
+      "warmup": false
+    },
+    {
+      "submitted_ms": 3461.205,
+      "completed_ms": 3481.933,
+      "readback_ms": 3498.859,
+      "pixel_hash": "c1a0aed562d98a02",
+      "label": "before",
+      "iteration": 7,
+      "process_ms": 4725.422600051388,
+      "warmup": false
+    },
+    {
+      "submitted_ms": 3387.379,
+      "completed_ms": 3408.685,
+      "readback_ms": 3425.856,
+      "pixel_hash": "c1a0aed562d98a02",
+      "label": "before",
+      "iteration": 8,
+      "process_ms": 3625.7225999142975,
+      "warmup": false
+    },
+    {
+      "submitted_ms": 1940.023,
+      "completed_ms": 1959.431,
+      "readback_ms": 1979.549,
+      "pixel_hash": "c1a0aed562d98a02",
+      "label": "after",
+      "iteration": 8,
+      "process_ms": 2241.8391001410782,
+      "warmup": false
+    }
+  ],
+  "summary": {
+    "before": {
+      "submitted_ms": {
+        "median": 3409.866,
+        "min": 3308.747,
+        "max": 3903.983
+      },
+      "completed_ms": {
+        "median": 3437.68,
+        "min": 3320.743,
+        "max": 3917.829
+      },
+      "readback_ms": {
+        "median": 3453.147,
+        "min": 3336.94,
+        "max": 3937.89
+      },
+      "process_ms": {
+        "median": 3707.3410500306636,
+        "min": 3553.487000055611,
+        "max": 4725.422600051388
+      }
+    },
+    "after": {
+      "submitted_ms": {
+        "median": 2028.4940000000001,
+        "min": 1715.434,
+        "max": 2222.993
+      },
+      "completed_ms": {
+        "median": 2055.8514999999998,
+        "min": 1737.701,
+        "max": 2247.065
+      },
+      "readback_ms": {
+        "median": 2074.8540000000003,
+        "min": 1756.939,
+        "max": 2269.46
+      },
+      "process_ms": {
+        "median": 2313.705049920827,
+        "min": 1979.4134001713246,
+        "max": 3431.2239000573754
+      }
+    }
+  }
+}

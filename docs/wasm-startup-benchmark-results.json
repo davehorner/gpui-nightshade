@@ -1,0 +1,186 @@
+{
+  "date": "2026-11-29",
+  "browser": "Chrome/157.0.8103.79",
+  "renderer": "ANGLE (NVIDIA, NVIDIA GeForce RTX 4080 (0x00002704) Direct3D11 vs_5_0 ps_5_0, D3D11-32.0.16.1742)",
+  "method": "4 alternating page-load pairs after one warmup pair; headless Chrome; local HTTP; fresh targets in one browser process; default scene; first scene ready event; no builds during measurements",
+  "before": "web opt-level 1; full browser materials",
+  "after": "web opt-level 1 except naga/naga_oil opt-level 3; compact browser materials selected (now opt-in)",
+  "wasmBytes": {
+    "before": 49749643,
+    "after": 48964697
+  },
+  "summary": {
+    "before": {
+      "medianMs": 8815.200000047684,
+      "minMs": 8014.399999976158,
+      "maxMs": 9673.199999928474
+    },
+    "after": {
+      "medianMs": 3466.4500000476837,
+      "minMs": 2507.899999976158,
+      "maxMs": 4909.700000047684
+    }
+  },
+  "rows": [
+    {
+      "label": "before",
+      "index": 0,
+      "warmup": true,
+      "readyMs": 13371.200000047684,
+      "bootHidden": true,
+      "canvas": true,
+      "startupGpuWaitMs": 10097.399999976158,
+      "compactMaterials": false,
+      "wasmResources": [
+        {
+          "duration": 196.90000009536743,
+          "bytes": 49749643
+        }
+      ]
+    },
+    {
+      "label": "after",
+      "index": 0,
+      "warmup": true,
+      "readyMs": 4910.599999904633,
+      "bootHidden": true,
+      "canvas": true,
+      "startupGpuWaitMs": 1573.3999999761581,
+      "compactMaterials": true,
+      "wasmResources": [
+        {
+          "duration": 202.09999990463257,
+          "bytes": 48964697
+        }
+      ]
+    },
+    {
+      "label": "after",
+      "index": 1,
+      "warmup": false,
+      "readyMs": 2507.899999976158,
+      "bootHidden": true,
+      "canvas": true,
+      "startupGpuWaitMs": 112.30000007152557,
+      "compactMaterials": true,
+      "wasmResources": [
+        {
+          "duration": 239.19999992847443,
+          "bytes": 48964697
+        }
+      ]
+    },
+    {
+      "label": "before",
+      "index": 1,
+      "warmup": false,
+      "readyMs": 8014.399999976158,
+      "bootHidden": true,
+      "canvas": true,
+      "startupGpuWaitMs": 5539.0,
+      "compactMaterials": false,
+      "wasmResources": [
+        {
+          "duration": 225.80000007152557,
+          "bytes": 49749643
+        }
+      ]
+    },
+    {
+      "label": "before",
+      "index": 2,
+      "warmup": false,
+      "readyMs": 9673.199999928474,
+      "bootHidden": true,
+      "canvas": true,
+      "startupGpuWaitMs": 6676,
+      "compactMaterials": false,
+      "wasmResources": [
+        {
+          "duration": 190.5,
+          "bytes": 49749643
+        }
+      ]
+    },
+    {
+      "label": "after",
+      "index": 2,
+      "warmup": false,
+      "readyMs": 4340.900000095367,
+      "bootHidden": true,
+      "canvas": true,
+      "startupGpuWaitMs": 1416.7999999523163,
+      "compactMaterials": true,
+      "wasmResources": [
+        {
+          "duration": 218,
+          "bytes": 48964697
+        }
+      ]
+    },
+    {
+      "label": "after",
+      "index": 3,
+      "warmup": false,
+      "readyMs": 2592,
+      "bootHidden": true,
+      "canvas": true,
+      "startupGpuWaitMs": 199.30000007152557,
+      "compactMaterials": true,
+      "wasmResources": [
+        {
+          "duration": 186.69999992847443,
+          "bytes": 48964697
+        }
+      ]
+    },
+    {
+      "label": "before",
+      "index": 3,
+      "warmup": false,
+      "readyMs": 8261.600000023842,
+      "bootHidden": true,
+      "canvas": true,
+      "startupGpuWaitMs": 5862.5,
+      "compactMaterials": false,
+      "wasmResources": [
+        {
+          "duration": 213.79999995231628,
+          "bytes": 49749643
+        }
+      ]
+    },
+    {
+      "label": "before",
+      "index": 4,
+      "warmup": false,
+      "readyMs": 9368.800000071526,
+      "bootHidden": true,
+      "canvas": true,
+      "startupGpuWaitMs": 6339.199999928474,
+      "compactMaterials": false,
+      "wasmResources": [
+        {
+          "duration": 181.20000004768372,
+          "bytes": 49749643
+        }
+      ]
+    },
+    {
+      "label": "after",
+      "index": 4,
+      "warmup": false,
+      "readyMs": 4909.700000047684,
+      "bootHidden": true,
+      "canvas": true,
+      "startupGpuWaitMs": 1881.8999999761581,
+      "compactMaterials": true,
+      "wasmResources": [
+        {
+          "duration": 196.89999997615814,
+          "bytes": 48964697
+        }
+      ]
+    }
+  ]
+}

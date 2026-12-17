@@ -1,15 +1,56 @@
-diff --git a/Cargo.lock b/Cargo.lock
-index 96196fe..0afd255 100644
---- a/Cargo.lock
-+++ b/Cargo.lock
-@@ -4615,6 +4615,7 @@ name = "nightshade-app"
- version = "0.1.0"
- dependencies = [
-  "nightshade",
-+ "nightshade-camera",
-  "nightshade-cli",
-  "nightshade-log",
-  "nightshade-platform",
+diff --git a/Cargo.toml b/Cargo.toml
+index 77b80d7..8c2ed11 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -84,9 +84,9 @@ cpal = "0.18.2"
+ kira = "0.12.4"
+ ruzstd = "0.9.0"
+ mint = "0.5"
+-pollster = "0.4"
+-nalgebra = { version = "0.34.2", features = ["serde-serialize"] }
+-nalgebra-glm = { version = "0.20.0", features = ["convert-bytemuck"] }
++pollster = "1.0.3"
++nalgebra = { version = "0.35.0", features = ["serde-serialize"] }
++nalgebra-glm = { version = "0.21.0", features = ["convert-bytemuck"] }
+ nightshade = { path = "crates/nightshade" }
+ nightshade-acoustics = { path = "crates/plugins/domain/nightshade-acoustics" }
+ nightshade-animation = { path = "crates/plugins/domain/nightshade-animation" }
+@@ -196,13 +196,13 @@ pulldown-cmark = { version = "0.13", default-features = false }
+ petgraph = { version = "0.8", features = ["serde-1"] }
+ rapier3d = { version = "0.30", features = ["debug-render", "serde-serialize"] }
+ rerecast = { version = "0.2", default-features = false, features = ["std"] }
+-glam = "0.30"
++glam = "0.34"
+ ash = "0.38"
+ ash-window = "0.13"
+ gpu-allocator = { version = "0.28", default-features = false, features = ["vulkan", "std"] }
+ meshopt = "0.4"
+ openxr = { version = "0.21", features = ["static", "loaded"] }
+-wgpu-hal = { version = "29", features = ["vulkan"] }
++wgpu-hal = { version = "31", features = ["vulkan"] }
+ raw-window-handle = "0.6.2"
+ thiserror = "2.0"
+ enum2schema = { version = "0.1.2", features = ["nalgebra-glm"] }
+@@ -213,16 +213,16 @@ dirs = "6"
+ fastrand = "2"
+ fnv = "1"
+ web-time = "1.1.0"
+-wgpu = { version = "29", default-features = false }
++wgpu = { version = "31", default-features = false }
+ android-activity = { version = "0.6", features = ["native-activity"] }
+ tracing-android = "0.2"
+ winit = { version = "0.30.13", features = ["serde"] }
+-naga_oil = { version = "0.22", default-features = false }
++naga_oil = { path = "../naga-oil-31", default-features = false }
+ 
+ steamworks = "0.13"
+ steamworks-sys = "0.13"
+ noise = "0.9"
+-ehttp = "0.7"
++ehttp = "0.8"
+ tiny_http = "0.12"
+ rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "tokio"] }
+ zip = { version = "8", default-features = false, features = ["deflate"] }
 diff --git a/apps/viewer/src/commands/agent.rs b/apps/viewer/src/commands/agent.rs
 index 2cccd3c..9f44ffc 100644
 --- a/apps/viewer/src/commands/agent.rs
@@ -798,6 +839,67 @@ index 2cccd3c..9f44ffc 100644
 +        assert_eq!(take_pending(&queue).len(), MAX_PENDING_CALLS);
 +    }
 +}
+diff --git a/apps/viewer/src/commands/gizmo.rs b/apps/viewer/src/commands/gizmo.rs
+index 580d41f..3354b6c 100644
+--- a/apps/viewer/src/commands/gizmo.rs
++++ b/apps/viewer/src/commands/gizmo.rs
+@@ -117,18 +117,27 @@ pub fn continue_drag(
+             }
+         }
+         GizmoMode::Rotate => {
+-            let GizmoHandle::Axis(index) = drag.handle else {
+-                return;
++            let (normal, radians) = match drag.handle {
++                GizmoHandle::Axis(index) => {
++                    let normal = basis.axes[index];
++                    (
++                        normal,
++                        signed_angle(drag.start_point - drag.origin, point - drag.origin, normal),
++                    )
++                }
++                GizmoHandle::Center => {
++                    let delta = point - drag.start_point;
++                    if delta.norm() < 1.0e-6 {
++                        return;
++                    }
++                    (
++                        drag.normal.cross(&delta).normalize(),
++                        delta.norm() / size.max(1.0e-4),
++                    )
++                }
++                _ => return,
+             };
+-            let from = drag.start_point - drag.origin;
+-            let to = point - drag.origin;
+-            let normal = basis.axes[index];
+-            let angle = snapped(
+-                signed_angle(from, to, normal).to_degrees(),
+-                SNAP_ANGLE,
+-                snap,
+-            )
+-            .to_radians();
++            let angle = snapped(radians.to_degrees(), SNAP_ANGLE, snap).to_radians();
+             let world_step = nalgebra_glm::quat_angle_axis(angle, &normal);
+             for start in &drag.starts {
+                 let step = nalgebra_glm::quat_angle_axis(angle, &local_axis(&start.frame, normal));
+@@ -168,8 +177,15 @@ pub fn continue_drag(
+                     factors
+                 }
+                 GizmoHandle::Center => {
+-                    let factor =
+-                        snapped(grow_factor(&drag, point, reach), SNAP_SCALE, snap).max(1.0e-3);
++                    let reference = if drag.normal.y.abs() < 0.95 {
++                        Vec3::y()
++                    } else {
++                        Vec3::z()
++                    };
++                    let right = reference.cross(&drag.normal).normalize();
++                    let up = drag.normal.cross(&right).normalize();
++                    let step = (point - drag.start_point).dot(&(right + up)) / reach;
++                    let factor = snapped(1.0 + step, SNAP_SCALE, snap).max(1.0e-3);
+                     [factor; 3]
+                 }
+             };
 diff --git a/apps/viewer/src/commands/material.rs b/apps/viewer/src/commands/material.rs
 index 9373ed3..bfd0d0e 100644
 --- a/apps/viewer/src/commands/material.rs
@@ -2157,6 +2259,46 @@ index a8764b2..4baa78d 100644
      let viewer = &mut *stage.viewer;
      viewer.settings = settings;
      viewer.settings_delay = 0;
+diff --git a/crates/plugins/compose/nightshade-openxr/src/gpu.rs b/crates/plugins/compose/nightshade-openxr/src/gpu.rs
+index 516f59d..54cc67e 100644
+--- a/crates/plugins/compose/nightshade-openxr/src/gpu.rs
++++ b/crates/plugins/compose/nightshade-openxr/src/gpu.rs
+@@ -245,6 +245,7 @@ pub fn create_xr_gpu() -> Result<(xr::Instance, xr::SystemId, XrGpu), Box<dyn st
+         adapter.create_device_from_hal(
+             hal_device,
+             &nightshade_wgpu::wgpu::DeviceDescriptor {
++            default_queue: Default::default(),
+                 label: Some("nightshade OpenXR device"),
+                 required_features,
+                 required_limits,
+diff --git a/crates/plugins/compose/nightshade-openxr/src/resources/session.rs b/crates/plugins/compose/nightshade-openxr/src/resources/session.rs
+index 69359d7..dbaa852 100644
+--- a/crates/plugins/compose/nightshade-openxr/src/resources/session.rs
++++ b/crates/plugins/compose/nightshade-openxr/src/resources/session.rs
+@@ -314,6 +314,7 @@ impl XrSession {
+         let ui = self.ui.as_ref()?;
+         let texture = ui.images.get(ui.acquired? as usize)?;
+         let view = texture.create_view(&nightshade_wgpu::wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+             label: Some("OpenXR UI"),
+             format: Some(SWAPCHAIN_FORMAT),
+             dimension: Some(nightshade_wgpu::wgpu::TextureViewDimension::D2),
+@@ -345,6 +346,7 @@ impl XrSession {
+     )> {
+         let texture = self.images.get(self.acquired? as usize)?;
+         let view = texture.create_view(&nightshade_wgpu::wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+             label: Some("OpenXR eye"),
+             format: Some(SWAPCHAIN_FORMAT),
+             dimension: Some(nightshade_wgpu::wgpu::TextureViewDimension::D2),
+@@ -680,6 +682,7 @@ fn wrap_image(
+         device.create_texture_from_hal::<wgpu_hal::vulkan::Api>(
+             hal_texture,
+             &nightshade_wgpu::wgpu::TextureDescriptor {
++            texture_binding_view_dimension: None,
+                 label: Some(label),
+                 size,
+                 mip_level_count: 1,
 diff --git a/crates/plugins/compose/nightshade-wgpu/src/lib.rs b/crates/plugins/compose/nightshade-wgpu/src/lib.rs
 index 2ccb648..aa711b4 100644
 --- a/crates/plugins/compose/nightshade-wgpu/src/lib.rs
@@ -2169,6 +2311,18 @@ index 2ccb648..aa711b4 100644
      pub use crate::renderer::wgpu::render_configs::{
          CameraFrameInputs, CameraProjectionParams, RenderInputs, SingleViewHost, ViewFrame,
          compose_single_view, restore_single_view,
+diff --git a/crates/plugins/compose/nightshade-wgpu/src/renderer/rendergraph/resources.rs b/crates/plugins/compose/nightshade-wgpu/src/renderer/rendergraph/resources.rs
+index 9bf21c2..b6d9ea4 100644
+--- a/crates/plugins/compose/nightshade-wgpu/src/renderer/rendergraph/resources.rs
++++ b/crates/plugins/compose/nightshade-wgpu/src/renderer/rendergraph/resources.rs
+@@ -50,6 +50,7 @@ pub struct RenderGraphTextureDescriptor {
+ impl RenderGraphTextureDescriptor {
+     pub fn to_wgpu_descriptor<'a>(&self, label: Option<&'a str>) -> TextureDescriptor<'a> {
+         TextureDescriptor {
++            texture_binding_view_dimension: None,
+             label,
+             size: Extent3d {
+                 width: self.width,
 diff --git a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu.rs b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu.rs
 index 9f4c6cc..f7d743f 100644
 --- a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu.rs
@@ -2190,12 +2344,82 @@ index 9f4c6cc..f7d743f 100644
      pub instance: Option<wgpu::Instance>,
      pub device: wgpu::Device,
      pub queue: wgpu::Queue,
+diff --git a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/brdf_lut.rs b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/brdf_lut.rs
+index f5dfa05..e0297a9 100644
+--- a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/brdf_lut.rs
++++ b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/brdf_lut.rs
+@@ -8,6 +8,7 @@ pub fn generate_brdf_lut(
+     queue: &wgpu::Queue,
+ ) -> (wgpu::Texture, wgpu::TextureView) {
+     let texture = device.create_texture(&wgpu::TextureDescriptor {
++            texture_binding_view_dimension: None,
+         label: Some("BRDF LUT Texture"),
+         size: crate::renderer::texture_extent::texture_extent(device, LUT_SIZE, LUT_SIZE, 1),
+         mip_level_count: 1,
+diff --git a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/build.rs b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/build.rs
+index bbc0c9d..284800f 100644
+--- a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/build.rs
++++ b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/build.rs
+@@ -250,6 +250,7 @@ pub fn sampled(
+     samples: u32,
+ ) -> wgpu::Texture {
+     device.create_texture(&wgpu::TextureDescriptor {
++            texture_binding_view_dimension: None,
+         label: Some(label),
+         size: crate::renderer::texture_extent::texture_extent(device, size[0], size[1], size[2]),
+         mip_level_count: mips,
+@@ -477,6 +478,7 @@ impl<'a> Pipe<'a> {
+ 
+     pub fn make(self) -> wgpu::RenderPipeline {
+         let targets = self.targets.clone();
++        let buffers:Vec<_>=self.buffers.iter().cloned().map(Some).collect();
+         self.device
+             .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                 label: Some(self.label),
+@@ -484,7 +486,7 @@ impl<'a> Pipe<'a> {
+                 vertex: wgpu::VertexState {
+                     module: self.shader,
+                     entry_point: Some(self.vertex),
+-                    buffers: self.buffers,
++                    buffers: &buffers,
+                     compilation_options: Default::default(),
+                 },
+                 fragment: self.shades.then(|| wgpu::FragmentState {
+diff --git a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/caps.rs b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/caps.rs
+index 7e312d1..5a6a049 100644
+--- a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/caps.rs
++++ b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/caps.rs
+@@ -3,19 +3,19 @@ pub const MAX_AREA_LIGHTS: usize = 16;
+ 
+ pub const MAX_SPOTLIGHT_SHADOWS: usize = 64;
+ pub const SPOTLIGHT_ATLAS_SLOTS_PER_ROW: u32 = 8;
+-pub const SPOTLIGHT_ATLAS_SIZE: u32 = if cfg!(target_arch = "wasm32") {
+-    1024
++pub const SPOTLIGHT_ATLAS_SIZE: u32 = if cfg!(any(target_arch = "wasm32", target_os = "android")) {
++    512
+ } else {
+     4096
+ };
+ 
+ pub const MAX_POINT_LIGHT_SHADOWS: usize = 40;
+-pub const POINT_SHADOW_FACE_SIZE: u32 = 256;
++pub const POINT_SHADOW_FACE_SIZE: u32 = if cfg!(any(target_arch = "wasm32", target_os = "android")) { 128 } else { 256 };
+ pub const POINT_SHADOW_NUM_FACES: usize = 6;
+ 
+ pub const CASCADE_ATLAS_SLOTS_PER_ROW: u32 = 2;
+-pub const CASCADE_ATLAS_SIZE: u32 = if cfg!(target_arch = "wasm32") {
+-    4096
++pub const CASCADE_ATLAS_SIZE: u32 = if cfg!(any(target_arch = "wasm32", target_os = "android")) {
++    1024
+ } else {
+     8192
+ };
 diff --git a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/external_output.rs b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/external_output.rs
 new file mode 100644
-index 0000000..dd25c88
+index 0000000..55a7f4a
 --- /dev/null
 +++ b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/external_output.rs
-@@ -0,0 +1,69 @@
+@@ -0,0 +1,70 @@
 +use super::{WgpuRenderer, rendergraph::render_graph_set_external_texture};
 +
 +impl WgpuRenderer {
@@ -2213,6 +2437,7 @@ index 0000000..dd25c88
 +            return Err("output dimensions exceed device limits or are zero".into());
 +        }
 +        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
++            texture_binding_view_dimension: None,
 +            label: Some("Nightshade external output"),
 +            size: wgpu::Extent3d {
 +                width,
@@ -2266,7 +2491,7 @@ index 0000000..dd25c88
 +    }
 +}
 diff --git a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/frame.rs b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/frame.rs
-index 06431a5..df46cb2 100644
+index 06431a5..a556c68 100644
 --- a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/frame.rs
 +++ b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/frame.rs
 @@ -178,7 +178,7 @@ fn run_frame(
@@ -2278,8 +2503,37 @@ index 06431a5..df46cb2 100644
      if !has_surface && inputs.frame.cameras.is_empty() {
          return Ok(());
      }
+@@ -211,7 +211,7 @@ fn run_frame(
+     }
+ 
+     if let Some(surface_texture) = surface_texture {
+-        surface_texture.present();
++        renderer.queue.present(surface_texture);
+     }
+ 
+     Ok(())
+@@ -309,6 +309,7 @@ fn restore_surface_target(
+     let view = redirected
+         .texture
+         .create_view(&wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+             format: Some(renderer.surface_format),
+             ..Default::default()
+         });
+diff --git a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/glyph_atlas.rs b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/glyph_atlas.rs
+index ab906c6..decedea 100644
+--- a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/glyph_atlas.rs
++++ b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/glyph_atlas.rs
+@@ -125,6 +125,7 @@ fn grow_texture(
+ 
+ fn create_atlas_texture(device: &wgpu::Device, size: u32) -> (wgpu::Texture, wgpu::TextureView) {
+     let texture = device.create_texture(&wgpu::TextureDescriptor {
++            texture_binding_view_dimension: None,
+         label: Some("Glyph Atlas"),
+         size: crate::renderer::texture_extent::texture_extent(device, size, size, 1),
+         mip_level_count: 1,
 diff --git a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/initialization.rs b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/initialization.rs
-index 0026da3..262044f 100644
+index 0026da3..b93a372 100644
 --- a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/initialization.rs
 +++ b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/initialization.rs
 @@ -59,7 +59,13 @@ pub fn negotiate_device_config(
@@ -2297,7 +2551,51 @@ index 0026da3..262044f 100644
          required_features |= wgpu::Features::MULTI_DRAW_INDIRECT_COUNT;
      }
  
-@@ -213,9 +219,90 @@ impl super::WgpuRenderer {
+@@ -85,7 +91,9 @@ pub fn negotiate_device_config(
+     let bindless_capacity = adapter_limits
+         .max_binding_array_elements_per_shader_stage
+         .min(BINDLESS_MAX_TEXTURES);
+-    let bindless_enabled = !cfg!(target_arch = "wasm32")
++    // Mobile drivers can advertise descriptor indexing yet crash compiling the
++    // large bindless PBR shader. Use the portable texture-array path on Android.
++    let bindless_enabled = !cfg!(any(target_arch = "wasm32", target_os = "android"))
+         && adapter_features.contains(bindless_features)
+         && bindless_capacity >= BINDLESS_MIN_TEXTURES;
+     if bindless_enabled {
+@@ -137,6 +145,7 @@ impl super::WgpuRenderer {
+ 
+         let adapter = instance
+             .request_adapter(&wgpu::RequestAdapterOptions {
++            apply_limit_buckets: false,
+                 power_preference: wgpu::PowerPreference::default(),
+                 compatible_surface: Some(&surface),
+                 force_fallback_adapter: false,
+@@ -172,6 +181,7 @@ impl super::WgpuRenderer {
+ 
+         let (device, queue) = adapter
+             .request_device(&wgpu::DeviceDescriptor {
++            default_queue: Default::default(),
+                 label: Some("WGPU Device"),
+                 memory_hints: wgpu::MemoryHints::default(),
+                 required_features,
+@@ -186,7 +196,7 @@ impl super::WgpuRenderer {
+             .formats
+             .iter()
+             .copied()
+-            .find(|f| !f.is_srgb())
++            .find(|f| !f.has_srgb_suffix())
+             .unwrap_or(surface_capabilities.formats[0]);
+ 
+         let mut renderer = Self::new_with_device(
+@@ -201,6 +211,7 @@ impl super::WgpuRenderer {
+         )
+         .await?;
+         renderer.instance = Some(instance);
++        crate::renderer::wgpu::stagger::checkpoint("Nightshade GPU ready");
+         Ok(renderer)
+     }
+ 
+@@ -213,9 +224,93 @@ impl super::WgpuRenderer {
          bindless_config: crate::renderer::wgpu::caps::BindlessConfig,
          initial_width: u32,
          initial_height: u32,
@@ -2336,6 +2634,7 @@ index 0026da3..262044f 100644
 +        crate::renderer::wgpu::stagger::checkpoint("Requesting the Nightshade GPU adapter");
 +        let adapter = instance
 +            .request_adapter(&wgpu::RequestAdapterOptions {
++            apply_limit_buckets: false,
 +                compatible_surface: None,
 +                ..Default::default()
 +            })
@@ -2345,6 +2644,7 @@ index 0026da3..262044f 100644
 +        crate::renderer::wgpu::stagger::checkpoint("Requesting the Nightshade GPU device");
 +        let (device, queue) = adapter
 +            .request_device(&wgpu::DeviceDescriptor {
++            default_queue: Default::default(),
 +                required_features: config.required_features,
 +                required_limits: config.required_limits,
 +                ..Default::default()
@@ -2363,6 +2663,7 @@ index 0026da3..262044f 100644
 +        )
 +        .await?;
 +        renderer.instance = Some(instance);
++        crate::renderer::wgpu::stagger::checkpoint("Nightshade GPU ready");
 +        renderer.set_owned_output(width.max(1), height.max(1))?;
 +        Ok(renderer)
 +    }
@@ -2388,7 +2689,7 @@ index 0026da3..262044f 100644
          device.set_device_lost_callback(|reason, message| {
              tracing::error!("the graphics device was lost ({reason:?}): {message}");
          });
-@@ -230,7 +317,15 @@ impl super::WgpuRenderer {
+@@ -230,7 +325,16 @@ impl super::WgpuRenderer {
              gpu_profile.device_type
          );
  
@@ -2397,6 +2698,7 @@ index 0026da3..262044f 100644
 +            .as_ref()
 +            .map(|surface| surface.get_capabilities(adapter))
 +            .unwrap_or(wgpu::SurfaceCapabilities {
++            format_capabilities: Default::default(),
 +                formats: vec![surface_format],
 +                present_modes: vec![wgpu::PresentMode::Fifo],
 +                alpha_modes: vec![wgpu::CompositeAlphaMode::Opaque],
@@ -2405,7 +2707,15 @@ index 0026da3..262044f 100644
          if surface_capabilities.formats.is_empty() {
              return Err(
                  "the selected adapter cannot present to this surface: no supported formats".into(),
-@@ -275,7 +370,9 @@ impl super::WgpuRenderer {
+@@ -265,6 +369,7 @@ impl super::WgpuRenderer {
+         }
+ 
+         let surface_config = wgpu::SurfaceConfiguration {
++            color_space: Default::default(),
+             usage: surface_usage,
+             format: surface_format,
+             width: initial_width,
+@@ -275,7 +380,9 @@ impl super::WgpuRenderer {
              desired_maximum_frame_latency: 2,
          };
  
@@ -2416,7 +2726,7 @@ index 0026da3..262044f 100644
  
          let shader_composer = ShaderComposer::new();
          let point_shadow_format = pick_texture_format(
-@@ -289,6 +386,7 @@ impl super::WgpuRenderer {
+@@ -289,6 +396,7 @@ impl super::WgpuRenderer {
  
          crate::renderer::wgpu::stagger::yield_to_event_loop(&queue).await;
  
@@ -2424,7 +2734,20 @@ index 0026da3..262044f 100644
          let material_texture_arrays = if bindless_config.enabled {
              crate::renderer::wgpu::material_texture_arrays::MaterialTextureArrays::new_bindless(
                  &device,
-@@ -313,6 +411,7 @@ impl super::WgpuRenderer {
+@@ -298,10 +406,12 @@ impl super::WgpuRenderer {
+         } else {
+             crate::renderer::wgpu::material_texture_arrays::MaterialTextureArrays::new(&device)
+         };
++        crate::renderer::wgpu::stagger::checkpoint("Building Nightshade mip generator");
+         let mip_generator =
+             crate::renderer::wgpu::mip_generator::MipGenerator::new(&device, &shader_composer);
+ 
+         crate::renderer::wgpu::stagger::yield_to_event_loop(&queue).await;
++        crate::renderer::wgpu::stagger::checkpoint("Generating Nightshade BRDF lookup");
+         let (brdf_lut_texture, brdf_lut_view) =
+             brdf_lut::generate_brdf_lut(&device, &shader_composer, &queue);
+ 
+@@ -313,6 +423,7 @@ impl super::WgpuRenderer {
  
          crate::renderer::wgpu::stagger::yield_to_event_loop(&queue).await;
  
@@ -2432,23 +2755,31 @@ index 0026da3..262044f 100644
          let mut graph = rendergraph::render_graph_new();
  
          let depth_id = render_graph_add_depth_texture(&mut graph, "depth")
-@@ -593,6 +692,7 @@ impl super::WgpuRenderer {
+@@ -375,6 +486,7 @@ impl super::WgpuRenderer {
+                 .format(wgpu::TextureFormat::Depth32Float)
+                 .external();
+         let spotlight_shadow_atlas_texture = device.create_texture(&wgpu::TextureDescriptor {
++            texture_binding_view_dimension: None,
+             label: Some("Spotlight Shadow Atlas"),
+             size: crate::renderer::texture_extent::texture_extent(
+                 &device,
+@@ -593,6 +705,7 @@ impl super::WgpuRenderer {
          };
  
          crate::renderer::wgpu::stagger::yield_to_event_loop(&queue).await;
-+        crate::renderer::wgpu::stagger::checkpoint("Building Nightshade bloom pipelines");
++        crate::renderer::wgpu::stagger::checkpoint("Registering deferred Nightshade bloom");
          let bloom_pass = passes::BloomPass::new(build, initial_width.max(1), initial_height.max(1));
          render_graph_add_pass(
              &mut graph,
-@@ -600,6 +700,7 @@ impl super::WgpuRenderer {
+@@ -600,6 +713,7 @@ impl super::WgpuRenderer {
              &[("hdr", scene_color_id), ("bloom", bloom_texture_id)],
          )?;
  
-+        crate::renderer::wgpu::stagger::checkpoint("Building Nightshade depth-of-field pipelines");
++        crate::renderer::wgpu::stagger::checkpoint("Registering deferred Nightshade depth of field");
          let dof_pass = passes::DepthOfFieldPass::new(
              build,
              hdr_format,
-@@ -617,6 +718,7 @@ impl super::WgpuRenderer {
+@@ -617,6 +731,7 @@ impl super::WgpuRenderer {
          )?;
  
          crate::renderer::wgpu::stagger::yield_to_event_loop(&queue).await;
@@ -2456,23 +2787,23 @@ index 0026da3..262044f 100644
          let postprocess_pass = passes::PostProcessPass::new(build, surface_format, 1.0);
          render_graph_add_pass(
              &mut graph,
-@@ -633,6 +735,7 @@ impl super::WgpuRenderer {
+@@ -633,6 +748,7 @@ impl super::WgpuRenderer {
          )?;
  
          crate::renderer::wgpu::stagger::yield_to_event_loop(&queue).await;
-+        crate::renderer::wgpu::stagger::checkpoint("Building Nightshade temporal antialiasing pipelines");
++        crate::renderer::wgpu::stagger::checkpoint("Registering deferred Nightshade TAA");
          let taa_pass = passes::TaaPass::new(build, surface_format);
          render_graph_add_pass(
              &mut graph,
-@@ -645,6 +748,7 @@ impl super::WgpuRenderer {
+@@ -645,6 +761,7 @@ impl super::WgpuRenderer {
              ],
          )?;
  
-+        crate::renderer::wgpu::stagger::checkpoint("Building Nightshade FXAA pipelines");
++        crate::renderer::wgpu::stagger::checkpoint("Registering deferred Nightshade FXAA");
          let fxaa_pass = passes::FxaaPass::new(build, surface_format);
          render_graph_add_pass(
              &mut graph,
-@@ -734,6 +838,7 @@ impl super::WgpuRenderer {
+@@ -734,6 +851,7 @@ impl super::WgpuRenderer {
          };
  
          crate::renderer::wgpu::stagger::yield_to_event_loop(&queue).await;
@@ -2480,7 +2811,7 @@ index 0026da3..262044f 100644
          let glyph_atlas = glyph_atlas::GlyphAtlas::new(&device);
          crate::renderer::wgpu::rendergraph::render_graph_set_external_texture(
              &mut graph,
-@@ -743,12 +848,14 @@ impl super::WgpuRenderer {
+@@ -743,12 +861,14 @@ impl super::WgpuRenderer {
              glyph_atlas.texture.width(),
              glyph_atlas.texture.height(),
          );
@@ -2496,7 +2827,7 @@ index 0026da3..262044f 100644
              instance: None,
              device,
              queue,
-@@ -840,3 +947,43 @@ fn build_gpu_profile(info: &wgpu::AdapterInfo) -> crate::renderer::config::GpuPr
+@@ -840,3 +960,43 @@ fn build_gpu_profile(info: &wgpu::AdapterInfo) -> crate::renderer::config::GpuPr
          name: info.name.clone(),
      }
  }
@@ -2541,7 +2872,7 @@ index 0026da3..262044f 100644
 +    }
 +}
 diff --git a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/material_texture_arrays.rs b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/material_texture_arrays.rs
-index f92b14a..388baa8 100644
+index f92b14a..b071f86 100644
 --- a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/material_texture_arrays.rs
 +++ b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/material_texture_arrays.rs
 @@ -4,8 +4,11 @@ use nightshade_render::queries::image::resample_to_size;
@@ -2553,12 +2884,41 @@ index f92b14a..388baa8 100644
 +// Two full-mip RGBA arrays at 1024x1024x256 reserve about 2.67 GiB.
 +// WebGPU has no bindless path here; use a bounded browser texture budget
 +// (about 42.7 MiB) rather than reserving desktop-scale arrays on phones.
-+const DEFAULT_LAYER_SIZE: u32 = if cfg!(target_arch = "wasm32") { 256 } else { 1024 };
-+const DEFAULT_MAX_LAYERS: u32 = if cfg!(target_arch = "wasm32") { 64 } else { 256 };
++const DEFAULT_LAYER_SIZE: u32 = if cfg!(any(target_arch = "wasm32", target_os = "android")) { 256 } else { 1024 };
++const DEFAULT_MAX_LAYERS: u32 = if cfg!(any(target_arch = "wasm32", target_os = "android")) { 64 } else { 256 };
  
  pub const MATERIAL_SAMPLER_COUNT: usize = 6;
  
-@@ -212,7 +215,8 @@ impl MaterialTextureArrays {
+@@ -153,6 +156,7 @@ impl MaterialTextureArrays {
+         };
+ 
+         let srgb_texture = device.create_texture(&wgpu::TextureDescriptor {
++            texture_binding_view_dimension: None,
+             label: Some("Material Texture Array (sRGB)"),
+             size: extent,
+             mip_level_count,
+@@ -165,6 +169,7 @@ impl MaterialTextureArrays {
+             view_formats: &[],
+         });
+         let linear_texture = device.create_texture(&wgpu::TextureDescriptor {
++            texture_binding_view_dimension: None,
+             label: Some("Material Texture Array (Linear)"),
+             size: extent,
+             mip_level_count,
+@@ -178,10 +183,12 @@ impl MaterialTextureArrays {
+         });
+ 
+         let srgb_view = srgb_texture.create_view(&wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+             dimension: Some(wgpu::TextureViewDimension::D2Array),
+             ..Default::default()
+         });
+         let linear_view = linear_texture.create_view(&wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+             dimension: Some(wgpu::TextureViewDimension::D2Array),
+             ..Default::default()
+         });
+@@ -212,7 +219,8 @@ impl MaterialTextureArrays {
              bindless_next: 0,
              bindless_free: Vec::new(),
              bindless_placeholder_view: None,
@@ -2568,6 +2928,689 @@ index f92b14a..388baa8 100644
          }
      }
  
+diff --git a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/mip_generator.rs b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/mip_generator.rs
+index c1f13e5..6a8716b 100644
+--- a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/mip_generator.rs
++++ b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/mip_generator.rs
+@@ -123,6 +123,7 @@ impl MipGenerator {
+ 
+         for mip in 1..mip_count {
+             let src_view = texture.create_view(&wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+                 label: Some("Mip Generator Source View"),
+                 format: Some(texture.format()),
+                 dimension: Some(wgpu::TextureViewDimension::D2Array),
+@@ -134,6 +135,7 @@ impl MipGenerator {
+                 usage: None,
+             });
+             let dst_view = texture.create_view(&wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+                 label: Some("Mip Generator Destination View"),
+                 format: Some(texture.format()),
+                 dimension: Some(wgpu::TextureViewDimension::D2),
+@@ -159,7 +161,7 @@ impl MipGenerator {
+             });
+             params_buffer
+                 .slice(..)
+-                .get_mapped_range_mut()
++                .get_mapped_range_mut().expect("new mip parameters buffer is mapped")
+                 .copy_from_slice(bytemuck::bytes_of(&params));
+             params_buffer.unmap();
+ 
+diff --git a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/passes/postprocess/bloom.rs b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/passes/postprocess/bloom.rs
+index 70be13e..9fa3c42 100644
+--- a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/passes/postprocess/bloom.rs
++++ b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/passes/postprocess/bloom.rs
+@@ -29,7 +29,7 @@ struct BloomMip {
+ 
+ const MIP_CHAIN_CACHE_CAPACITY: usize = 4;
+ 
+-pub struct BloomPass {
++struct BloomPassState {
+     downsample_pipeline: wgpu::RenderPipeline,
+     upsample_pipeline: wgpu::RenderPipeline,
+     downsample_bind_group_layout: wgpu::BindGroupLayout,
+@@ -48,11 +48,13 @@ pub struct BloomPass {
+     exposure: f32,
+ }
+ 
+-impl BloomPass {
+-    pub fn new(build: PassBuild, width: u32, height: u32) -> Self {
+-        let PassBuild {
+-            device, composer, ..
+-        } = build;
++impl BloomPassState {
++    fn new(
++        device: &wgpu::Device,
++        composer: &crate::renderer::wgpu::shader_compose::ShaderComposer,
++        width: u32,
++        height: u32,
++    ) -> Self {
+         let downsample_shader = composer.compile_wgsl(
+             device,
+             "bloom_downsample.wgsl",
+@@ -167,6 +169,7 @@ impl BloomPass {
+ 
+         for mip_level in 0..MIP_CHAIN_LENGTH {
+             let texture = device.create_texture(&wgpu::TextureDescriptor {
++            texture_binding_view_dimension: None,
+                 label: Some(&format!("Bloom Mip {}", mip_level)),
+                 size: crate::renderer::texture_extent::texture_extent(
+                     device,
+@@ -240,7 +243,7 @@ impl BloomPass {
+             return;
+         }
+ 
+-        let new_chain = BloomPass::create_mip_chain(device, width, height);
++        let new_chain = BloomPassState::create_mip_chain(device, width, height);
+         let previous_size = self.current_size;
+         let previous_chain = std::mem::replace(&mut self.mip_chain, new_chain);
+         self.push_mip_chain_cache_entry(previous_size, previous_chain);
+@@ -254,6 +257,7 @@ impl BloomPass {
+ 
+         for mip_level in 0..MIP_CHAIN_LENGTH {
+             let texture = device.create_texture(&wgpu::TextureDescriptor {
++            texture_binding_view_dimension: None,
+                 label: Some(&format!("Bloom Mip {}", mip_level)),
+                 size: crate::renderer::texture_extent::texture_extent(
+                     device,
+@@ -300,7 +304,7 @@ const BLOOM_PASS_DECL: PassDecl = PassDecl {
+     ..PassDecl::EMPTY
+ };
+ 
+-impl PassNode<crate::renderer::wgpu::render_configs::RenderInputs> for BloomPass {
++impl PassNode<crate::renderer::wgpu::render_configs::RenderInputs> for BloomPassState {
+     fn decl(&self) -> &PassDecl {
+         &BLOOM_PASS_DECL
+     }
+@@ -310,7 +314,7 @@ impl PassNode<crate::renderer::wgpu::render_configs::RenderInputs> for BloomPass
+     }
+ 
+     fn resize(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, width: u32, height: u32) {
+-        BloomPass::resize(self, device, queue, width, height);
++        BloomPassState::resize(self, device, queue, width, height);
+     }
+ 
+     fn prepare(
+@@ -505,3 +509,66 @@ impl PassNode<crate::renderer::wgpu::render_configs::RenderInputs> for BloomPass
+         Ok(())
+     }
+ }
++
++/// Keeps the graph declaration available without allocating an unused effect.
++pub struct BloomPass {
++    state: Option<BloomPassState>,
++    size: (u32, u32),
++}
++impl BloomPass {
++    pub fn new(build: PassBuild, width: u32, height: u32) -> Self {
++        let _ = build;
++        Self {
++            state: None,
++            size: (width, height),
++        }
++    }
++}
++impl PassNode<crate::renderer::wgpu::render_configs::RenderInputs> for BloomPass {
++    fn decl(&self) -> &PassDecl {
++        &BLOOM_PASS_DECL
++    }
++    fn enabled(&self, configs: &crate::renderer::wgpu::render_configs::RenderInputs) -> bool {
++        configs.scene.active_view.bloom_enabled
++    }
++    fn prepare(
++        &mut self,
++        device: &wgpu::Device,
++        queue: &wgpu::Queue,
++        configs: &crate::renderer::wgpu::render_configs::RenderInputs,
++    ) {
++        if !self.enabled(configs) {
++            return;
++        }
++        let state = self.state.get_or_insert_with(|| {
++            let _span =
++                tracing::info_span!("initialize_deferred_effect", effect = "bloom").entered();
++            let composer = crate::renderer::wgpu::shader_compose::ShaderComposer::new();
++            let state = BloomPassState::new(device, &composer, self.size.0, self.size.1);
++
++            state
++        });
++        state.prepare(device, queue, configs);
++    }
++    fn resize(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, width: u32, height: u32) {
++        self.size = (width.max(1), height.max(1));
++        if let Some(state) = &mut self.state {
++            state.resize(device, queue, width, height);
++        }
++    }
++    fn invalidate_bind_groups(&mut self) {
++        if let Some(state) = &mut self.state {
++            state.invalidate_bind_groups();
++        }
++    }
++    fn execute<'r, 'e>(
++        &mut self,
++        context: PassExecutionContext<'r, 'e, crate::renderer::wgpu::render_configs::RenderInputs>,
++    ) -> crate::renderer::wgpu::rendergraph::Result<()> {
++        if let Some(state) = &mut self.state {
++            state.execute(context)
++        } else {
++            Ok(())
++        }
++    }
++}
+diff --git a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/passes/postprocess/depth_of_field.rs b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/passes/postprocess/depth_of_field.rs
+index 22e2209..1582d59 100644
+--- a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/passes/postprocess/depth_of_field.rs
++++ b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/passes/postprocess/depth_of_field.rs
+@@ -24,7 +24,7 @@ struct DoFParams {
+     padding: u32,
+ }
+ 
+-pub struct DepthOfFieldPass {
++struct DepthOfFieldPassState {
+     pipeline: wgpu::RenderPipeline,
+     coc_visualization_pipeline: wgpu::RenderPipeline,
+     bind_group_layout: wgpu::BindGroupLayout,
+@@ -35,11 +35,14 @@ pub struct DepthOfFieldPass {
+     height: u32,
+ }
+ 
+-impl DepthOfFieldPass {
+-    pub fn new(build: PassBuild, format: wgpu::TextureFormat, width: u32, height: u32) -> Self {
+-        let PassBuild {
+-            device, composer, ..
+-        } = build;
++impl DepthOfFieldPassState {
++    fn new(
++        device: &wgpu::Device,
++        composer: &crate::renderer::wgpu::shader_compose::ShaderComposer,
++        format: wgpu::TextureFormat,
++        width: u32,
++        height: u32,
++    ) -> Self {
+         let shader = composer.compile_wgsl(
+             device,
+             "depth_of_field.wgsl",
+@@ -139,7 +142,7 @@ const DEPTH_OF_FIELD_PASS_DECL: PassDecl = PassDecl {
+     ..PassDecl::EMPTY
+ };
+ 
+-impl PassNode<crate::renderer::wgpu::render_configs::RenderInputs> for DepthOfFieldPass {
++impl PassNode<crate::renderer::wgpu::render_configs::RenderInputs> for DepthOfFieldPassState {
+     fn decl(&self) -> &PassDecl {
+         &DEPTH_OF_FIELD_PASS_DECL
+     }
+@@ -250,3 +253,75 @@ impl PassNode<crate::renderer::wgpu::render_configs::RenderInputs> for DepthOfFi
+         Ok(())
+     }
+ }
++
++/// Keeps the graph declaration available without allocating an unused effect.
++pub struct DepthOfFieldPass {
++    state: Option<DepthOfFieldPassState>,
++    format: wgpu::TextureFormat,
++    size: (u32, u32),
++}
++impl DepthOfFieldPass {
++    pub fn new(build: PassBuild, format: wgpu::TextureFormat, width: u32, height: u32) -> Self {
++        let _ = build;
++        Self {
++            state: None,
++            format,
++            size: (width, height),
++        }
++    }
++}
++impl PassNode<crate::renderer::wgpu::render_configs::RenderInputs> for DepthOfFieldPass {
++    fn decl(&self) -> &PassDecl {
++        &DEPTH_OF_FIELD_PASS_DECL
++    }
++    fn enabled(&self, configs: &crate::renderer::wgpu::render_configs::RenderInputs) -> bool {
++        configs.scene.active_view.depth_of_field.enabled
++    }
++    fn prepare(
++        &mut self,
++        device: &wgpu::Device,
++        queue: &wgpu::Queue,
++        configs: &crate::renderer::wgpu::render_configs::RenderInputs,
++    ) {
++        if !self.enabled(configs) {
++            return;
++        }
++        let state = self.state.get_or_insert_with(|| {
++            let _span =
++                tracing::info_span!("initialize_deferred_effect", effect = "depth_of_field")
++                    .entered();
++            let composer = crate::renderer::wgpu::shader_compose::ShaderComposer::new();
++            let state = DepthOfFieldPassState::new(
++                device,
++                &composer,
++                self.format,
++                self.size.0,
++                self.size.1,
++            );
++
++            state
++        });
++        state.prepare(device, queue, configs);
++    }
++    fn resize(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, width: u32, height: u32) {
++        self.size = (width.max(1), height.max(1));
++        if let Some(state) = &mut self.state {
++            state.resize(device, queue, width, height);
++        }
++    }
++    fn invalidate_bind_groups(&mut self) {
++        if let Some(state) = &mut self.state {
++            state.invalidate_bind_groups();
++        }
++    }
++    fn execute<'r, 'e>(
++        &mut self,
++        context: PassExecutionContext<'r, 'e, crate::renderer::wgpu::render_configs::RenderInputs>,
++    ) -> crate::renderer::wgpu::rendergraph::Result<()> {
++        if let Some(state) = &mut self.state {
++            state.execute(context)
++        } else {
++            Ok(())
++        }
++    }
++}
+diff --git a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/passes/postprocess/fxaa.rs b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/passes/postprocess/fxaa.rs
+index 59abdf0..9bd7e89 100644
+--- a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/passes/postprocess/fxaa.rs
++++ b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/passes/postprocess/fxaa.rs
+@@ -17,7 +17,7 @@ const RELATIVE_THRESHOLD: f32 = 0.125;
+ const ABSOLUTE_THRESHOLD: f32 = 0.0312;
+ const SUBPIXEL: f32 = 0.75;
+ 
+-pub struct FxaaPass {
++struct FxaaPassState {
+     pipeline: wgpu::RenderPipeline,
+     bind_group_layout: wgpu::BindGroupLayout,
+     sampler: wgpu::Sampler,
+@@ -25,11 +25,12 @@ pub struct FxaaPass {
+     bind_group: Option<wgpu::BindGroup>,
+ }
+ 
+-impl FxaaPass {
+-    pub fn new(build: PassBuild, format: wgpu::TextureFormat) -> Self {
+-        let PassBuild {
+-            device, composer, ..
+-        } = build;
++impl FxaaPassState {
++    fn new(
++        device: &wgpu::Device,
++        composer: &crate::renderer::wgpu::shader_compose::ShaderComposer,
++        format: wgpu::TextureFormat,
++    ) -> Self {
+         let shader =
+             composer.compile_wgsl(device, "fxaa.wgsl", include_str!("../../shaders/fxaa.wgsl"));
+ 
+@@ -96,7 +97,7 @@ const FXAA_PASS_DECL: PassDecl = PassDecl {
+     ..PassDecl::EMPTY
+ };
+ 
+-impl PassNode<crate::renderer::wgpu::render_configs::RenderInputs> for FxaaPass {
++impl PassNode<crate::renderer::wgpu::render_configs::RenderInputs> for FxaaPassState {
+     fn decl(&self) -> &PassDecl {
+         &FXAA_PASS_DECL
+     }
+@@ -177,3 +178,68 @@ impl PassNode<crate::renderer::wgpu::render_configs::RenderInputs> for FxaaPass
+         Ok(())
+     }
+ }
++
++/// Keeps the graph declaration available without allocating an unused effect.
++pub struct FxaaPass {
++    state: Option<FxaaPassState>,
++    format: wgpu::TextureFormat,
++    size: (u32, u32),
++}
++impl FxaaPass {
++    pub fn new(build: PassBuild, format: wgpu::TextureFormat) -> Self {
++        let _ = build;
++        Self {
++            state: None,
++            format,
++            size: build.size,
++        }
++    }
++}
++impl PassNode<crate::renderer::wgpu::render_configs::RenderInputs> for FxaaPass {
++    fn decl(&self) -> &PassDecl {
++        &FXAA_PASS_DECL
++    }
++    fn enabled(&self, configs: &crate::renderer::wgpu::render_configs::RenderInputs) -> bool {
++        configs.settings.anti_aliasing == nightshade_render::data::config::AntiAliasing::Fxaa
++    }
++    fn prepare(
++        &mut self,
++        device: &wgpu::Device,
++        queue: &wgpu::Queue,
++        configs: &crate::renderer::wgpu::render_configs::RenderInputs,
++    ) {
++        if !self.enabled(configs) {
++            return;
++        }
++        let state = self.state.get_or_insert_with(|| {
++            let _span =
++                tracing::info_span!("initialize_deferred_effect", effect = "fxaa").entered();
++            let composer = crate::renderer::wgpu::shader_compose::ShaderComposer::new();
++            let state = FxaaPassState::new(device, &composer, self.format);
++
++            state
++        });
++        state.prepare(device, queue, configs);
++    }
++    fn resize(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, width: u32, height: u32) {
++        self.size = (width.max(1), height.max(1));
++        if let Some(state) = &mut self.state {
++            state.resize(device, queue, width, height);
++        }
++    }
++    fn invalidate_bind_groups(&mut self) {
++        if let Some(state) = &mut self.state {
++            state.invalidate_bind_groups();
++        }
++    }
++    fn execute<'r, 'e>(
++        &mut self,
++        context: PassExecutionContext<'r, 'e, crate::renderer::wgpu::render_configs::RenderInputs>,
++    ) -> crate::renderer::wgpu::rendergraph::Result<()> {
++        if let Some(state) = &mut self.state {
++            state.execute(context)
++        } else {
++            Ok(())
++        }
++    }
++}
+diff --git a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/passes/postprocess/pass.rs b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/passes/postprocess/pass.rs
+index aa7bb92..6a63953 100644
+--- a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/passes/postprocess/pass.rs
++++ b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/passes/postprocess/pass.rs
+@@ -113,6 +113,7 @@ impl PostProcessPass {
+             device, composer, ..
+         } = build;
+         let color_lut_texture = device.create_texture(&wgpu::TextureDescriptor {
++            texture_binding_view_dimension: None,
+             label: Some("Color Grading LUT"),
+             size: crate::renderer::texture_extent::texture_extent(
+                 device,
+@@ -312,7 +313,7 @@ impl PostProcessPass {
+             color_lut_view,
+             color_lut_sampler,
+             pending_color_lut: Some(identity_color_lut_data()),
+-            output_encodes_srgb: surface_format.is_srgb(),
++            output_encodes_srgb: surface_format.has_srgb_suffix(),
+         }
+     }
+ 
+diff --git a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/passes/postprocess/taa.rs b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/passes/postprocess/taa.rs
+index 368826c..c41e650 100644
+--- a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/passes/postprocess/taa.rs
++++ b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/passes/postprocess/taa.rs
+@@ -27,7 +27,7 @@ struct CameraHistory {
+ 
+ const HISTORY_BUDGET_BYTES: u64 = 128 * 1024 * 1024;
+ 
+-pub struct TaaPass {
++struct TaaPassState {
+     frame: u64,
+     resolve_pipeline: wgpu::RenderPipeline,
+     bind_group_layout: wgpu::BindGroupLayout,
+@@ -39,14 +39,13 @@ pub struct TaaPass {
+     dummy_velocity_view: wgpu::TextureView,
+ }
+ 
+-impl TaaPass {
+-    pub fn new(build: PassBuild, format: wgpu::TextureFormat) -> Self {
+-        let PassBuild {
+-            device,
+-            queue,
+-            composer,
+-            ..
+-        } = build;
++impl TaaPassState {
++    fn new(
++        device: &wgpu::Device,
++        queue: &wgpu::Queue,
++        composer: &crate::renderer::wgpu::shader_compose::ShaderComposer,
++        format: wgpu::TextureFormat,
++    ) -> Self {
+         let shader =
+             composer.compile_wgsl(device, "taa.wgsl", include_str!("../../shaders/taa.wgsl"));
+ 
+@@ -161,6 +160,7 @@ impl TaaPass {
+         let mut views = Vec::new();
+         for _ in 0..2 {
+             let texture = device.create_texture(&wgpu::TextureDescriptor {
++            texture_binding_view_dimension: None,
+                 label: Some("TAA History Texture"),
+                 size: crate::renderer::texture_extent::texture_extent(
+                     device,
+@@ -232,7 +232,7 @@ const TAA_PASS_DECL: PassDecl = PassDecl {
+     ..PassDecl::EMPTY
+ };
+ 
+-impl PassNode<crate::renderer::wgpu::render_configs::RenderInputs> for TaaPass {
++impl PassNode<crate::renderer::wgpu::render_configs::RenderInputs> for TaaPassState {
+     fn decl(&self) -> &PassDecl {
+         &TAA_PASS_DECL
+     }
+@@ -361,3 +361,72 @@ impl PassNode<crate::renderer::wgpu::render_configs::RenderInputs> for TaaPass {
+         Ok(())
+     }
+ }
++
++/// Keeps the graph declaration available without allocating an unused effect.
++pub struct TaaPass {
++    state: Option<TaaPassState>,
++    format: wgpu::TextureFormat,
++    size: (u32, u32),
++}
++impl TaaPass {
++    pub fn retain_cameras(&mut self, live: &std::collections::HashSet<nightshade::ecs::Entity>) {
++        if let Some(state) = &mut self.state {
++            state.retain_cameras(live);
++        }
++    }
++    pub fn new(build: PassBuild, format: wgpu::TextureFormat) -> Self {
++        let _ = build;
++        Self {
++            state: None,
++            format,
++            size: build.size,
++        }
++    }
++}
++impl PassNode<crate::renderer::wgpu::render_configs::RenderInputs> for TaaPass {
++    fn decl(&self) -> &PassDecl {
++        &TAA_PASS_DECL
++    }
++    fn enabled(&self, configs: &crate::renderer::wgpu::render_configs::RenderInputs) -> bool {
++        configs.settings.anti_aliasing == nightshade_render::data::config::AntiAliasing::Taa
++    }
++    fn prepare(
++        &mut self,
++        device: &wgpu::Device,
++        queue: &wgpu::Queue,
++        configs: &crate::renderer::wgpu::render_configs::RenderInputs,
++    ) {
++        if !self.enabled(configs) {
++            return;
++        }
++        let state = self.state.get_or_insert_with(|| {
++            let _span = tracing::info_span!("initialize_deferred_effect", effect = "taa").entered();
++            let composer = crate::renderer::wgpu::shader_compose::ShaderComposer::new();
++            let state = TaaPassState::new(device, queue, &composer, self.format);
++
++            state
++        });
++        state.prepare(device, queue, configs);
++    }
++    fn resize(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, width: u32, height: u32) {
++        self.size = (width.max(1), height.max(1));
++        if let Some(state) = &mut self.state {
++            state.resize(device, queue, width, height);
++        }
++    }
++    fn invalidate_bind_groups(&mut self) {
++        if let Some(state) = &mut self.state {
++            state.invalidate_bind_groups();
++        }
++    }
++    fn execute<'r, 'e>(
++        &mut self,
++        context: PassExecutionContext<'r, 'e, crate::renderer::wgpu::render_configs::RenderInputs>,
++    ) -> crate::renderer::wgpu::rendergraph::Result<()> {
++        if let Some(state) = &mut self.state {
++            state.execute(context)
++        } else {
++            Ok(())
++        }
++    }
++}
+diff --git a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/picking.rs b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/picking.rs
+index 425f2ad..b52adfb 100644
+--- a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/picking.rs
++++ b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/picking.rs
+@@ -26,7 +26,10 @@ pub fn poll_depth_pick(renderer: &mut WgpuRenderer) -> Option<DepthPickReadback>
+     }
+ 
+     let buffer_slice = renderer.depth_pick.staging_buffer.slice(..);
+-    let data = buffer_slice.get_mapped_range();
++    let data = match buffer_slice.get_mapped_range() {Ok(data)=>data,Err(_)=>{
++        renderer.depth_pick.staging_buffer.unmap();renderer.depth_pick.pending=false;
++        renderer.depth_pick.map_complete.store(false,std::sync::atomic::Ordering::Relaxed);return None;
++    }};
+     let mut depth_values = Vec::new();
+     let mut entity_id_values = Vec::new();
+     for chunk in data.as_chunks::<8>().0 {
+diff --git a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/placeholder.rs b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/placeholder.rs
+index 4d4c09f..f5ac7a3 100644
+--- a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/placeholder.rs
++++ b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/placeholder.rs
+@@ -13,6 +13,7 @@ pub fn placeholder_texture(
+         depth_or_array_layers: layers,
+     };
+     let texture = device.create_texture(&wgpu::TextureDescriptor {
++            texture_binding_view_dimension: None,
+         label: Some(label),
+         size,
+         mip_level_count: 1,
+diff --git a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/presentation.rs b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/presentation.rs
+index 4b165f0..f7d3b30 100644
+--- a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/presentation.rs
++++ b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/presentation.rs
+@@ -54,6 +54,7 @@ pub fn acquire_surface_frame(renderer: &mut WgpuRenderer) -> Option<wgpu::Surfac
+     let surface_texture_view = surface_texture
+         .texture
+         .create_view(&wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+             label: wgpu::Label::default(),
+             aspect: wgpu::TextureAspect::default(),
+             format: Some(renderer.surface_format),
+@@ -145,7 +146,11 @@ pub fn poll_screenshot_readback(renderer: &mut WgpuRenderer) {
+         return;
+     }
+     let buffer_slice = renderer.screenshot.staging_buffer.slice(..);
+-    let data = buffer_slice.get_mapped_range();
++    let data = match buffer_slice.get_mapped_range() {Ok(data)=>data,Err(error)=>{
++        tracing::warn!("Screenshot mapped range unavailable: {error}");
++        renderer.screenshot.staging_buffer.unmap();renderer.screenshot.pending=false;
++        renderer.screenshot.map_complete.store(false,std::sync::atomic::Ordering::Relaxed);return;
++    }};
+ 
+     let width = renderer.screenshot.width;
+     let height = renderer.screenshot.height;
+diff --git a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/shader_compose.rs b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/shader_compose.rs
+index e302c87..5787844 100644
+--- a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/shader_compose.rs
++++ b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/shader_compose.rs
+@@ -18,6 +18,7 @@ impl ShaderComposer {
+     pub fn new() -> Self {
+         let composer = Composer::default().with_capabilities(
+             wgpu::naga::valid::Capabilities::default()
++                | wgpu::naga::valid::Capabilities::LINEAR_INTERPOLATION
+                 | wgpu::naga::valid::Capabilities::TEXTURE_AND_SAMPLER_BINDING_ARRAY
+                 | wgpu::naga::valid::Capabilities::TEXTURE_AND_SAMPLER_BINDING_ARRAY_NON_UNIFORM_INDEXING
+                 | wgpu::naga::valid::Capabilities::SHADER_INT64
+@@ -72,12 +73,17 @@ impl ShaderComposer {
+         source: &str,
+         shader_defs: &[(&str, ShaderDefValue)],
+     ) -> wgpu::ShaderModule {
+-        let module = self
++        super::stagger::checkpoint(&format!("Composing Nightshade shader: {label}"));
++        #[allow(unused_mut)]
++        let mut module = self
+             .compose(label, source, shader_defs)
+             .unwrap_or_else(|diagnostics| {
+                 panic!("failed to compose shader {label}: {diagnostics}")
+             });
+ 
++        #[cfg(target_os = "android")]
++        wgpu::naga::compact::compact(&mut module, wgpu::naga::compact::KeepUnused::No);
++        super::stagger::checkpoint(&format!("Submitting Nightshade shader: {label}"));
+         device.create_shader_module(wgpu::ShaderModuleDescriptor {
+             label: Some(label),
+             source: wgpu::ShaderSource::Naga(std::borrow::Cow::Owned(module)),
+diff --git a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/stagger.rs b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/stagger.rs
+index 0cf2c82..5920a68 100644
+--- a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/stagger.rs
++++ b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/stagger.rs
+@@ -43,3 +43,50 @@ pub async fn drain_queued_work(queue: &wgpu::Queue) {
+ 
+ #[cfg(not(target_arch = "wasm32"))]
+ pub async fn drain_queued_work(_queue: &wgpu::Queue) {}
++
++// Persist the last renderer checkpoint outside WASM, even if a browser process dies.
++#[cfg(target_arch = "wasm32")]
++#[wasm_bindgen::prelude::wasm_bindgen(inline_js = "export function rendererCheckpoint(stage,message,memory) { window.dispatchEvent(new CustomEvent('nightshade-stage',{detail:{stage,message,wasmMemoryBytes:memory.buffer.byteLength}})); } export function compactMaterials() { const p=new URLSearchParams(location.search); const mode=p.get('materials'); return mode==='compact'||(mode!=='full'&&p.has('safe')); }")]
++extern "C" {
++    #[wasm_bindgen::prelude::wasm_bindgen(js_name=compactMaterials)]
++    fn compact_materials() -> bool;
++    #[wasm_bindgen::prelude::wasm_bindgen(js_name=rendererCheckpoint)]
++    fn renderer_checkpoint(stage: &str, message: &str, memory: wasm_bindgen::JsValue);
++}
++
++pub fn checkpoint(message: &str) {
++    #[cfg(target_arch = "wasm32")]
++    renderer_checkpoint("starting", message, wasm_bindgen::memory());
++    #[cfg(not(target_arch = "wasm32"))]
++    STARTUP_CHECKPOINT.with(|previous| {
++        let mut previous = previous.borrow_mut();
++        let now = std::time::Instant::now();
++        if let Some((stage, started)) = previous.take() {
++            tracing::info!(stage, elapsed_ms = now.duration_since(started).as_secs_f64() * 1000.0, "Nightshade renderer startup");
++        }
++        if message != "Nightshade GPU ready" {
++            *previous = Some((message.to_owned(), now));
++        }
++    });
++}
++
++pub fn report_error(message: &str) {
++    #[cfg(target_arch = "wasm32")]
++    renderer_checkpoint("error", message, wasm_bindgen::memory());
++    #[cfg(not(target_arch = "wasm32"))]
++    let _ = message;
++}
++
++pub fn use_compact_materials() -> bool {
++    #[cfg(target_arch = "wasm32")]
++    { compact_materials() }
++    #[cfg(target_os = "android")]
++    { true }
++    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
++    { false }
++}
++
++#[cfg(not(target_arch = "wasm32"))]
++thread_local! {
++    static STARTUP_CHECKPOINT: std::cell::RefCell<Option<(String, std::time::Instant)>> = const { std::cell::RefCell::new(None) };
++}
 diff --git a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/surface.rs b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/surface.rs
 index 94a1c7c..9b08c0e 100644
 --- a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/surface.rs
@@ -2580,6 +3623,74 @@ index 94a1c7c..9b08c0e 100644
          self.surface = Some(surface);
          self.resize_render_buffers(width.max(1), height.max(1));
  
+diff --git a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/texture_array_pool.rs b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/texture_array_pool.rs
+index b1c8fbe..c0d8eec 100644
+--- a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/texture_array_pool.rs
++++ b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/texture_array_pool.rs
+@@ -12,6 +12,7 @@ pub fn create_texture_array_pool(
+     max_layers: u32,
+ ) -> TextureArrayPool {
+     let texture = device.create_texture(&wgpu::TextureDescriptor {
++            texture_binding_view_dimension: None,
+         label: Some("Texture Array Pool"),
+         size: crate::renderer::texture_extent::texture_extent(
+             device, layer_size, layer_size, max_layers,
+@@ -25,6 +26,7 @@ pub fn create_texture_array_pool(
+     });
+ 
+     let view = texture.create_view(&wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+         label: Some("Texture Array Pool View"),
+         format: Some(wgpu::TextureFormat::Rgba8Unorm),
+         dimension: Some(wgpu::TextureViewDimension::D2Array),
+diff --git a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/texture_cache.rs b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/texture_cache.rs
+index b61bb80..38488c8 100644
+--- a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/texture_cache.rs
++++ b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/texture_cache.rs
+@@ -124,6 +124,7 @@ pub fn texture_cache_load_from_raw_rgba_with_format(
+     }
+ 
+     let texture = device.create_texture(&wgpu::TextureDescriptor {
++            texture_binding_view_dimension: None,
+         label: Some(&name),
+         size,
+         mip_level_count,
+@@ -290,6 +291,7 @@ pub fn texture_cache_reload(
+         let texture = device.create_texture_with_data(
+             queue,
+             &wgpu::TextureDescriptor {
++            texture_binding_view_dimension: None,
+                 label: Some(name),
+                 size,
+                 mip_level_count: 1,
+diff --git a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/timing.rs b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/timing.rs
+index d7f70b2..4c79fab 100644
+--- a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/timing.rs
++++ b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/timing.rs
+@@ -115,7 +115,7 @@ impl GpuTiming {
+                     return;
+                 }
+                 {
+-                    let view = queries.readback.slice(..).get_mapped_range();
++                    let view = match queries.readback.slice(..).get_mapped_range() {Ok(view)=>view,Err(_)=>{queries.readback.unmap();queries.stage=Stage::Idle;return;}};
+                     let stamps: &[u64] = bytemuck::cast_slice(&view);
+                     let span = stamps[1].saturating_sub(stamps[0]);
+                     self.milliseconds = span as f32 * queries.period * 1e-6;
+diff --git a/crates/plugins/describe/nightshade-paint/src/resources.rs b/crates/plugins/describe/nightshade-paint/src/resources.rs
+index 7c307c1..e326e49 100644
+--- a/crates/plugins/describe/nightshade-paint/src/resources.rs
++++ b/crates/plugins/describe/nightshade-paint/src/resources.rs
+@@ -1,4 +1,10 @@
++#[cfg(target_arch = "wasm32")]
++pub const TEXTURE_LAYER_SIZE: u32 = 256;
++#[cfg(not(target_arch = "wasm32"))]
+ pub const TEXTURE_LAYER_SIZE: u32 = 512;
++#[cfg(target_arch = "wasm32")]
++pub const TEXTURE_MAX_LAYERS: u32 = 32;
++#[cfg(not(target_arch = "wasm32"))]
+ pub const TEXTURE_MAX_LAYERS: u32 = 128;
+ 
+ pub struct ImageLayerUpload {
 diff --git a/crates/plugins/draw/nightshade-app/Cargo.toml b/crates/plugins/draw/nightshade-app/Cargo.toml
 index 61b5734..59985ce 100644
 --- a/crates/plugins/draw/nightshade-app/Cargo.toml
@@ -2632,6 +3743,27 @@ index 66fa786..57ef676 100644
      #[cfg(feature = "wgpu")]
      app.add_plugin(nightshade_wgpu_shading::ShadingPlugin);
      #[cfg(feature = "wgpu")]
+diff --git a/crates/plugins/draw/nightshade-wgpu-acoustics/src/systems/acoustics.rs b/crates/plugins/draw/nightshade-wgpu-acoustics/src/systems/acoustics.rs
+index ef641cf..2330315 100644
+--- a/crates/plugins/draw/nightshade-wgpu-acoustics/src/systems/acoustics.rs
++++ b/crates/plugins/draw/nightshade-wgpu-acoustics/src/systems/acoustics.rs
+@@ -241,7 +241,15 @@ fn collect(
+             return;
+         };
+         let slice = parts.staging.slice(..);
+-        let data = slice.get_mapped_range();
++        let data = match slice.get_mapped_range() {
++            Ok(data) => data,
++            Err(_) => {
++                parts.staging.unmap();
++                gpu.pending = false;
++                gpu.ready.store(false, Ordering::Relaxed);
++                return;
++            }
++        };
+         let words: Vec<u32> = data
+             .as_chunks::<4>()
+             .0
 diff --git a/crates/plugins/draw/nightshade-wgpu-debug/src/systems/lines.rs b/crates/plugins/draw/nightshade-wgpu-debug/src/systems/lines.rs
 index c189e8a..e08e701 100644
 --- a/crates/plugins/draw/nightshade-wgpu-debug/src/systems/lines.rs
@@ -2663,9 +3795,1530 @@ index c189e8a..e08e701 100644
                  render_pass.multi_draw_indexed_indirect(&self.draw_commands_buffer, 0, total_lines);
              } else {
                  render_pass.multi_draw_indexed_indirect_count(
+diff --git a/crates/plugins/draw/nightshade-wgpu-geometry/src/shaders/animation_compute.wgsl b/crates/plugins/draw/nightshade-wgpu-geometry/src/shaders/animation_compute.wgsl
+index 2c8bdc3..0d4346f 100644
+--- a/crates/plugins/draw/nightshade-wgpu-geometry/src/shaders/animation_compute.wgsl
++++ b/crates/plugins/draw/nightshade-wgpu-geometry/src/shaders/animation_compute.wgsl
+@@ -105,40 +105,40 @@ fn quat_slerp(a_in: vec4<f32>, b_in: vec4<f32>, t: f32) -> vec4<f32> {
+     return quat_normalize(a * wa + b * wb);
+ }
+ 
+-fn sample_vec3(channel: AnimChannel, time: f32, fallback: vec4<f32>) -> vec4<f32> {
+-    let count = channel.key_count;
++fn sample_vec3(channel_index: u32, time: f32, fallback: vec4<f32>) -> vec4<f32> {
++    let count = channels[channel_index].key_count;
+     if (count == 0u) {
+         return fallback;
+     }
+-    let stride = channel.output_stride;
++    let stride = channels[channel_index].output_stride;
+     if (count == 1u) {
+         let center = select(0u, 1u, stride == 3u);
+-        return values[channel.output_offset + center];
++        return values[channels[channel_index].output_offset + center];
+     }
+-    let first_time = times[channel.input_offset];
+-    let last_time = times[channel.input_offset + count - 1u];
++    let first_time = times[channels[channel_index].input_offset];
++    let last_time = times[channels[channel_index].input_offset + count - 1u];
+     if (time <= first_time) {
+         let center = select(0u, 1u, stride == 3u);
+-        return values[channel.output_offset + center];
++        return values[channels[channel_index].output_offset + center];
+     }
+     if (time >= last_time) {
+         let base = (count - 1u) * stride;
+         let center = select(base, base + 1u, stride == 3u);
+-        return values[channel.output_offset + center];
++        return values[channels[channel_index].output_offset + center];
+     }
+-    let key = find_key(channel.input_offset, count, time);
+-    let key_time = times[channel.input_offset + key];
+-    let next_time = times[channel.input_offset + key + 1u];
++    let key = find_key(channels[channel_index].input_offset, count, time);
++    let key_time = times[channels[channel_index].input_offset + key];
++    let next_time = times[channels[channel_index].input_offset + key + 1u];
+     let dt = next_time - key_time;
+     let local_t = (time - key_time) / dt;
+ 
+-    if (channel.interpolation == INTERP_STEP) {
++    if (channels[channel_index].interpolation == INTERP_STEP) {
+         let center = select(key, key * 3u + 1u, stride == 3u);
+-        return values[channel.output_offset + center];
++        return values[channels[channel_index].output_offset + center];
+     }
+-    if (channel.interpolation == INTERP_CUBIC) {
+-        let base0 = channel.output_offset + key * 3u;
+-        let base1 = channel.output_offset + (key + 1u) * 3u;
++    if (channels[channel_index].interpolation == INTERP_CUBIC) {
++        let base0 = channels[channel_index].output_offset + key * 3u;
++        let base1 = channels[channel_index].output_offset + (key + 1u) * 3u;
+         let p0 = values[base0 + 1u];
+         let m0 = values[base0 + 2u] * dt;
+         let p1 = values[base1 + 1u];
+@@ -151,45 +151,45 @@ fn sample_vec3(channel: AnimChannel, time: f32, fallback: vec4<f32>) -> vec4<f32
+         let h11 = t3 - t2;
+         return p0 * h00 + m0 * h10 + p1 * h01 + m1 * h11;
+     }
+-    let a = values[channel.output_offset + key];
+-    let b = values[channel.output_offset + key + 1u];
++    let a = values[channels[channel_index].output_offset + key];
++    let b = values[channels[channel_index].output_offset + key + 1u];
+     return mix(a, b, local_t);
+ }
+ 
+-fn sample_quat(channel: AnimChannel, time: f32, fallback: vec4<f32>) -> vec4<f32> {
+-    let count = channel.key_count;
++fn sample_quat(channel_index: u32, time: f32, fallback: vec4<f32>) -> vec4<f32> {
++    let count = channels[channel_index].key_count;
+     if (count == 0u) {
+         return fallback;
+     }
+-    let stride = channel.output_stride;
++    let stride = channels[channel_index].output_stride;
+     if (count == 1u) {
+         let center = select(0u, 1u, stride == 3u);
+-        return quat_normalize(values[channel.output_offset + center]);
++        return quat_normalize(values[channels[channel_index].output_offset + center]);
+     }
+-    let first_time = times[channel.input_offset];
+-    let last_time = times[channel.input_offset + count - 1u];
++    let first_time = times[channels[channel_index].input_offset];
++    let last_time = times[channels[channel_index].input_offset + count - 1u];
+     if (time <= first_time) {
+         let center = select(0u, 1u, stride == 3u);
+-        return quat_normalize(values[channel.output_offset + center]);
++        return quat_normalize(values[channels[channel_index].output_offset + center]);
+     }
+     if (time >= last_time) {
+         let base = (count - 1u) * stride;
+         let center = select(base, base + 1u, stride == 3u);
+-        return quat_normalize(values[channel.output_offset + center]);
++        return quat_normalize(values[channels[channel_index].output_offset + center]);
+     }
+-    let key = find_key(channel.input_offset, count, time);
+-    let key_time = times[channel.input_offset + key];
+-    let next_time = times[channel.input_offset + key + 1u];
++    let key = find_key(channels[channel_index].input_offset, count, time);
++    let key_time = times[channels[channel_index].input_offset + key];
++    let next_time = times[channels[channel_index].input_offset + key + 1u];
+     let dt = next_time - key_time;
+     let local_t = (time - key_time) / dt;
+ 
+-    if (channel.interpolation == INTERP_STEP) {
++    if (channels[channel_index].interpolation == INTERP_STEP) {
+         let center = select(key, key * 3u + 1u, stride == 3u);
+-        return quat_normalize(values[channel.output_offset + center]);
++        return quat_normalize(values[channels[channel_index].output_offset + center]);
+     }
+-    if (channel.interpolation == INTERP_CUBIC) {
+-        let base0 = channel.output_offset + key * 3u;
+-        let base1 = channel.output_offset + (key + 1u) * 3u;
++    if (channels[channel_index].interpolation == INTERP_CUBIC) {
++        let base0 = channels[channel_index].output_offset + key * 3u;
++        let base1 = channels[channel_index].output_offset + (key + 1u) * 3u;
+         let p0 = values[base0 + 1u];
+         let m0 = values[base0 + 2u] * dt;
+         let p1 = values[base1 + 1u];
+@@ -202,29 +202,31 @@ fn sample_quat(channel: AnimChannel, time: f32, fallback: vec4<f32>) -> vec4<f32
+         let h11 = t3 - t2;
+         return quat_normalize(p0 * h00 + m0 * h10 + p1 * h01 + m1 * h11);
+     }
+-    let a = values[channel.output_offset + key];
+-    let b = values[channel.output_offset + key + 1u];
++    let a = values[channels[channel_index].output_offset + key];
++    let b = values[channels[channel_index].output_offset + key + 1u];
+     return quat_slerp(a, b, local_t);
+ }
+ 
+ fn sample_bone_local(
+-    bone: AnimBone,
++    rest_translation: vec4<f32>,
++    rest_rotation: vec4<f32>,
++    rest_scale: vec4<f32>,
+     channel_start: u32,
+     channel_count: u32,
+     time: f32,
+ ) -> mat4x4<f32> {
+-    var translation = bone.rest_translation;
+-    var rotation = bone.rest_rotation;
+-    var scale = bone.rest_scale;
++    var translation = rest_translation;
++    var rotation = rest_rotation;
++    var scale = rest_scale;
+ 
+     for (var index = 0u; index < channel_count; index = index + 1u) {
+-        let channel = channels[channel_start + index];
+-        if (channel.property == PROPERTY_TRANSLATION) {
+-            translation = sample_vec3(channel, time, bone.rest_translation);
+-        } else if (channel.property == PROPERTY_ROTATION) {
+-            rotation = sample_quat(channel, time, bone.rest_rotation);
+-        } else if (channel.property == PROPERTY_SCALE) {
+-            scale = sample_vec3(channel, time, bone.rest_scale);
++        let channel_index = channel_start + index;
++        if (channels[channel_index].property == PROPERTY_TRANSLATION) {
++            translation = sample_vec3(channel_index, time, rest_translation);
++        } else if (channels[channel_index].property == PROPERTY_ROTATION) {
++            rotation = sample_quat(channel_index, time, rest_rotation);
++        } else if (channels[channel_index].property == PROPERTY_SCALE) {
++            scale = sample_vec3(channel_index, time, rest_scale);
+         }
+     }
+ 
+@@ -274,78 +276,81 @@ fn main(@builtin(global_invocation_id) global_id: vec3<u32>) {
+     if (skeleton_index >= arrayLength(&skeletons)) {
+         return;
+     }
+-    let skeleton = skeletons[skeleton_index];
+ 
+-    for (var local = 0u; local < skeleton.bone_count; local = local + 1u) {
+-        let bone = bones[skeleton.bone_start + local];
++
++    for (var local = 0u; local < skeletons[skeleton_index].bone_count; local = local + 1u) {
++        let bone_index = skeletons[skeleton_index].bone_start + local;
+ 
+         var local_matrix = compose_matrix(
+-            bone.rest_translation.xyz,
+-            quat_normalize(bone.rest_rotation),
+-            bone.rest_scale.xyz,
++            bones[bone_index].rest_translation.xyz,
++            quat_normalize(bones[bone_index].rest_rotation),
++            bones[bone_index].rest_scale.xyz,
+         );
+ 
+         var running_weight = 0.0;
+-        for (var pose_index = 0u; pose_index < bone.pose_count; pose_index = pose_index + 1u) {
+-            let clip = bone_clips[bone.pose_start + pose_index];
+-            let runtime = clip_runtime[clip.runtime_index];
++        for (var pose_index = 0u; pose_index < bones[bone_index].pose_count; pose_index = pose_index + 1u) {
++            let clip_index = bones[bone_index].pose_start + pose_index;
++            let runtime = clip_runtime[bone_clips[clip_index].runtime_index];
+             let weight = runtime.y;
+             if (weight <= 0.0) {
+                 continue;
+             }
+             let clip_matrix = sample_bone_local(
+-                bone,
+-                clip.channel_start,
+-                clip.channel_count,
++                bones[bone_index].rest_translation, bones[bone_index].rest_rotation, bones[bone_index].rest_scale,
++                bone_clips[clip_index].channel_start,
++                bone_clips[clip_index].channel_count,
+                 runtime.x,
+             );
+             let factor = weight / (running_weight + weight);
+-            local_matrix = blend_local(local_matrix, clip_matrix, factor);
++            local_matrix = blend_local(local_matrix[0], local_matrix[1], local_matrix[2], local_matrix[3], clip_matrix[0], clip_matrix[1], clip_matrix[2], clip_matrix[3], factor);
+             running_weight = running_weight + weight;
+         }
+ 
+-        if ((bone.flags & 1u) != 0u) {
+-            local_matrix[3] = vec4<f32>(bone.rest_translation.xyz, 1.0);
++        if ((bones[bone_index].flags & 1u) != 0u) {
++            local_matrix[3] = vec4<f32>(bones[bone_index].rest_translation.xyz, 1.0);
+         }
+ 
+-        for (var layer_index = 0u; layer_index < bone.layer_count; layer_index = layer_index + 1u) {
+-            let layer = bone_clips[bone.layer_start + layer_index];
+-            if (layer.channel_count == 0u) {
++        for (var layer_index = 0u; layer_index < bones[bone_index].layer_count; layer_index = layer_index + 1u) {
++            let layer_index_global = bones[bone_index].layer_start + layer_index;
++            if (bone_clips[layer_index_global].channel_count == 0u) {
+                 continue;
+             }
+-            let runtime = clip_runtime[layer.runtime_index];
++            let runtime = clip_runtime[bone_clips[layer_index_global].runtime_index];
+             if (runtime.y <= 0.0) {
+                 continue;
+             }
+             let layer_weight = clamp(runtime.y, 0.0, 1.0);
+             let layer_matrix = sample_bone_local(
+-                bone,
+-                layer.channel_start,
+-                layer.channel_count,
++                bones[bone_index].rest_translation, bones[bone_index].rest_rotation, bones[bone_index].rest_scale,
++                bone_clips[layer_index_global].channel_start,
++                bone_clips[layer_index_global].channel_count,
+                 runtime.x,
+             );
+-            if (layer.mode == 1u) {
++            if (bone_clips[layer_index_global].mode == 1u) {
+                 let reference_matrix = sample_bone_local(
+-                    bone,
+-                    layer.reference_start,
+-                    layer.reference_count,
++                    bones[bone_index].rest_translation, bones[bone_index].rest_rotation, bones[bone_index].rest_scale,
++                    bone_clips[layer_index_global].reference_start,
++                    bone_clips[layer_index_global].reference_count,
+                     0.0,
+                 );
+-                local_matrix = apply_additive(local_matrix, layer_matrix, reference_matrix, layer_weight);
++                local_matrix = apply_additive(local_matrix[0], local_matrix[1], local_matrix[2], local_matrix[3], layer_matrix[0], layer_matrix[1], layer_matrix[2], layer_matrix[3], reference_matrix[0], reference_matrix[1], reference_matrix[2], reference_matrix[3], layer_weight);
+             } else {
+-                local_matrix = blend_local(local_matrix, layer_matrix, layer_weight);
++                local_matrix = blend_local(local_matrix[0], local_matrix[1], local_matrix[2], local_matrix[3], layer_matrix[0], layer_matrix[1], layer_matrix[2], layer_matrix[3], layer_weight);
+             }
+         }
+ 
+-        var parent_world = skeleton.armature_root;
+-        if (bone.parent_output_index >= 0) {
+-            parent_world = bone_transforms[u32(bone.parent_output_index)];
++        var parent_world = skeletons[skeleton_index].armature_root;
++        if (bones[bone_index].parent_output_index >= 0) {
++            parent_world = bone_transforms[u32(bones[bone_index].parent_output_index)];
+         }
+-        bone_transforms[bone.output_index] = parent_world * local_matrix;
++        bone_transforms[bones[bone_index].output_index] = parent_world * local_matrix;
+     }
+ }
+ 
+-fn blend_local(from_matrix: mat4x4<f32>, to_matrix: mat4x4<f32>, factor: f32) -> mat4x4<f32> {
++fn blend_local(from_matrix0: vec4<f32>, from_matrix1: vec4<f32>, from_matrix2: vec4<f32>, from_matrix3: vec4<f32>, to_matrix0: vec4<f32>, to_matrix1: vec4<f32>, to_matrix2: vec4<f32>, to_matrix3: vec4<f32>, factor: f32) -> mat4x4<f32> {
++    let from_matrix = mat4x4<f32>(from_matrix0, from_matrix1, from_matrix2, from_matrix3);
++    let to_matrix = mat4x4<f32>(to_matrix0, to_matrix1, to_matrix2, to_matrix3);
++
+     let from_t = from_matrix[3].xyz;
+     let to_t = to_matrix[3].xyz;
+     let translation = mix(from_t, to_t, factor);
+@@ -362,8 +367,8 @@ fn blend_local(from_matrix: mat4x4<f32>, to_matrix: mat4x4<f32>, factor: f32) ->
+     );
+     let scale = mix(from_scale, to_scale, factor);
+ 
+-    let from_q = matrix_to_quat(from_matrix, from_scale);
+-    let to_q = matrix_to_quat(to_matrix, to_scale);
++    let from_q = matrix_to_quat(from_matrix[0].xyz, from_matrix[1].xyz, from_matrix[2].xyz, from_scale);
++    let to_q = matrix_to_quat(to_matrix[0].xyz, to_matrix[1].xyz, to_matrix[2].xyz, to_scale);
+     let rotation = quat_slerp(from_q, to_q, factor);
+ 
+     return compose_matrix(translation, rotation, scale);
+@@ -382,23 +387,27 @@ fn quat_conjugate(q: vec4<f32>) -> vec4<f32> {
+     return vec4<f32>(-q.x, -q.y, -q.z, q.w);
+ }
+ 
+-fn matrix_scale(m: mat4x4<f32>) -> vec3<f32> {
+-    return vec3<f32>(length(m[0].xyz), length(m[1].xyz), length(m[2].xyz));
++fn matrix_scale(c0: vec3<f32>, c1: vec3<f32>, c2: vec3<f32>) -> vec3<f32> {
++    return vec3<f32>(length(c0), length(c1), length(c2));
+ }
+ 
+ fn apply_additive(
+-    base: mat4x4<f32>,
+-    layer: mat4x4<f32>,
+-    reference: mat4x4<f32>,
++    base0: vec4<f32>, base1: vec4<f32>, base2: vec4<f32>, base3: vec4<f32>,
++    layer0: vec4<f32>, layer1: vec4<f32>, layer2: vec4<f32>, layer3: vec4<f32>,
++    reference0: vec4<f32>, reference1: vec4<f32>, reference2: vec4<f32>, reference3: vec4<f32>,
+     weight: f32,
+ ) -> mat4x4<f32> {
++    let base = mat4x4<f32>(base0, base1, base2, base3);
++    let layer = mat4x4<f32>(layer0, layer1, layer2, layer3);
++    let reference = mat4x4<f32>(reference0, reference1, reference2, reference3);
++
+     let base_translation = base[3].xyz;
+-    let base_scale = matrix_scale(base);
+-    let layer_scale = matrix_scale(layer);
+-    let reference_scale = matrix_scale(reference);
+-    let base_rotation = matrix_to_quat(base, base_scale);
+-    let layer_rotation = matrix_to_quat(layer, layer_scale);
+-    let reference_rotation = matrix_to_quat(reference, reference_scale);
++    let base_scale = matrix_scale(base[0].xyz, base[1].xyz, base[2].xyz);
++    let layer_scale = matrix_scale(layer[0].xyz, layer[1].xyz, layer[2].xyz);
++    let reference_scale = matrix_scale(reference[0].xyz, reference[1].xyz, reference[2].xyz);
++    let base_rotation = matrix_to_quat(base[0].xyz, base[1].xyz, base[2].xyz, base_scale);
++    let layer_rotation = matrix_to_quat(layer[0].xyz, layer[1].xyz, layer[2].xyz, layer_scale);
++    let reference_rotation = matrix_to_quat(reference[0].xyz, reference[1].xyz, reference[2].xyz, reference_scale);
+ 
+     let delta_translation = (layer[3].xyz - reference[3].xyz) * weight;
+     let new_translation = base_translation + delta_translation;
+@@ -413,10 +422,10 @@ fn apply_additive(
+     return compose_matrix(new_translation, new_rotation, new_scale);
+ }
+ 
+-fn matrix_to_quat(m: mat4x4<f32>, scale: vec3<f32>) -> vec4<f32> {
+-    let c0 = m[0].xyz / max(scale.x, 1e-8);
+-    let c1 = m[1].xyz / max(scale.y, 1e-8);
+-    let c2 = m[2].xyz / max(scale.z, 1e-8);
++fn matrix_to_quat(column0: vec3<f32>, column1: vec3<f32>, column2: vec3<f32>, scale: vec3<f32>) -> vec4<f32> {
++    let c0 = column0 / max(scale.x, 1e-8);
++    let c1 = column1 / max(scale.y, 1e-8);
++    let c2 = column2 / max(scale.z, 1e-8);
+     let trace = c0.x + c1.y + c2.z;
+     if (trace > 0.0) {
+         let s = sqrt(trace + 1.0) * 2.0;
+diff --git a/crates/plugins/draw/nightshade-wgpu-geometry/src/shaders/mesh.wgsl b/crates/plugins/draw/nightshade-wgpu-geometry/src/shaders/mesh.wgsl
+index f88a25d..4429ed3 100644
+--- a/crates/plugins/draw/nightshade-wgpu-geometry/src/shaders/mesh.wgsl
++++ b/crates/plugins/draw/nightshade-wgpu-geometry/src/shaders/mesh.wgsl
+@@ -90,7 +90,11 @@ struct VertexOutput {
+     @location(5) shadow_pos: vec4<f32>,
+     @location(6) instance_tint: vec4<f32>,
+     @location(7) vertex_color: vec4<f32>,
++#ifdef WEBGPU_PERSPECTIVE
++    @location(8) @interpolate(perspective) tex_coords_affine: vec2<f32>,
++#else
+     @location(8) @interpolate(linear) tex_coords_affine: vec2<f32>,
++#endif
+     @location(9) @interpolate(flat) world_scale_factor: f32,
+     @location(10) prev_world_pos: vec3<f32>,
+     @location(11) world_tangent: vec4<f32>,
+@@ -347,7 +351,11 @@ fn vs_main(
+     out.tex_coords_affine = texture_uv(in.tex_coords, in.tex_coords_1, mat.base_transform, uniforms.time);
+     out.world_scale_factor = (length(model_mat3[0]) + length(model_mat3[1]) + length(model_mat3[2])) / 3.0;
+     out.prev_world_pos = (prev_transforms[object.transform_index].model * vec4<f32>(position, 1.0)).xyz;
++#ifdef WEB_COMPAT
++    out.instance_tint = instance_custom_data[object.transform_index] * materials[out.material_id].base_color;
++#else
+     out.instance_tint = instance_custom_data[object.transform_index];
++#endif
+     out.vertex_color = in.color;
+ 
+     let shadow_offset_position = world_position.xyz + world_normal * uniforms.shadow_normal_bias;
+@@ -364,6 +372,14 @@ fn vs_main(
+     );
+     out.view_normal = normalize(view_mat3 * world_normal);
+ 
++    // Encode screen-linear values into perspective varyings. Fragment position.w
++    // supplies the reciprocal interpolation denominator for exact reconstruction.
++    // Compact materials do not consume affine UVs; keep their vertex output unchanged.
++#ifdef WEBGPU_PERSPECTIVE
++#ifndef WEB_COMPAT
++    out.tex_coords_affine = out.tex_coords_affine * out.position.w;
++#endif
++#endif
+     return out;
+ }
+ 
+@@ -832,8 +848,15 @@ fn getLightIntensity(light: Light, point_to_light: vec3<f32>, world_pos: vec3<f3
+     return range_attenuation * spot_attenuation * light.color.rgb * cookie_tint;
+ }
+ 
++#ifndef WEB_COMPAT
+ @fragment
+ fn fs_main(in: VertexOutput, @builtin(front_facing) is_front_face: bool) -> FragmentOutput {
++#ifdef WEBGPU_PERSPECTIVE
++    let screen_linear_uv = in.tex_coords_affine * in.position.w;
++#else
++    let screen_linear_uv = in.tex_coords_affine;
++#endif
++
+     let material_filter_scale = select(0.0, 1.0, uniforms.material_filtering != 0u);
+     material_uv0_ddx = dpdx(in.tex_coords) * material_filter_scale;
+     material_uv0_ddy = dpdy(in.tex_coords) * material_filter_scale;
+@@ -917,7 +940,7 @@ fn fs_main(in: VertexOutput, @builtin(front_facing) is_front_face: bool) -> Frag
+         vec4<f32>(1.0),
+         sample_atlas_srgb(
+             material.base_layer,
+-            select(base_uv, in.tex_coords_affine, uniforms.affine_enabled > 0u),
++            select(base_uv, screen_linear_uv, uniforms.affine_enabled > 0u),
+             in.tex_coords_1.x,
+             material.atlas_cells,
+             texture_uv_grad(material.base_transform),
+@@ -1548,3 +1571,4 @@ fn fs_main(in: VertexOutput, @builtin(front_facing) is_front_face: bool) -> Frag
+     output.view_normal = vec4<f32>(normalize(in.view_normal), reflectivity);
+     return output;
+ }
++#endif
+diff --git a/crates/plugins/draw/nightshade-wgpu-geometry/src/shaders/mesh_culling.wgsl b/crates/plugins/draw/nightshade-wgpu-geometry/src/shaders/mesh_culling.wgsl
+index 68ed81a..641360f 100644
+--- a/crates/plugins/draw/nightshade-wgpu-geometry/src/shaders/mesh_culling.wgsl
++++ b/crates/plugins/draw/nightshade-wgpu-geometry/src/shaders/mesh_culling.wgsl
+@@ -1,4 +1,4 @@
+-#import nightshade_wgpu::cull_common::{DrawIndexedIndirect, sphere_in_frustum}
++#import nightshade_wgpu::cull_common::DrawIndexedIndirect
+ 
+ struct ModelMatrix {
+     model: mat4x4<f32>,
+@@ -65,42 +65,28 @@ var<storage, read_write> visible_indices: array<u32>;
+ @group(0) @binding(6)
+ var hiz_texture: texture_2d<f32>;
+ 
+-struct ProjectedAabb {
+-    screen_min: vec2<f32>,
+-    screen_max: vec2<f32>,
+-    nearest_z: f32,
+-    valid: bool,
+-};
+-
+-fn project_occluder_corners(corners: array<vec3<f32>, 8>) -> ProjectedAabb {
+-    var result: ProjectedAabb;
+-    result.screen_min = vec2<f32>(1.0);
+-    result.screen_max = vec2<f32>(0.0);
+-    result.nearest_z = 0.0;
+-    result.valid = true;
++// Pass only the values each helper reads. Qualcomm's Vulkan compiler can fail
++// while compiling calls that copy aggregate arrays or buffer structs by value.
++fn is_occluded(base: vec3<f32>, edge0: vec3<f32>, edge1: vec3<f32>, edge2: vec3<f32>) -> bool {
++    var screen_min = vec2<f32>(1.0);
++    var screen_max = vec2<f32>(0.0);
++    var nearest_z = 0.0;
+     for (var i = 0u; i < 8u; i = i + 1u) {
+-        let clip = culling.occluder_view_projection * vec4<f32>(corners[i], 1.0);
+-        if clip.w <= 0.0 {
+-            result.valid = false;
+-            return result;
+-        }
++        let corner = base
++            + edge0 * f32(i & 1u)
++            + edge1 * f32((i >> 1u) & 1u)
++            + edge2 * f32((i >> 2u) & 1u);
++        let clip = culling.occluder_view_projection * vec4<f32>(corner, 1.0);
++        if clip.w <= 0.0 { return false; }
+         let ndc = clip.xyz / clip.w;
+         let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 1.0 - (ndc.y * 0.5 + 0.5));
+-        result.screen_min = min(result.screen_min, uv);
+-        result.screen_max = max(result.screen_max, uv);
+-        result.nearest_z = max(result.nearest_z, ndc.z);
+-    }
+-    return result;
+-}
+-
+-fn is_occluded(corners: array<vec3<f32>, 8>) -> bool {
+-    let projected = project_occluder_corners(corners);
+-    if !projected.valid {
+-        return false;
++        screen_min = min(screen_min, uv);
++        screen_max = max(screen_max, uv);
++        nearest_z = max(nearest_z, ndc.z);
+     }
+     let pixel_pad = vec2<f32>(8.0) / culling.screen_size;
+-    let padded_min = clamp(projected.screen_min - pixel_pad, vec2<f32>(0.0), vec2<f32>(1.0));
+-    let padded_max = clamp(projected.screen_max + pixel_pad, vec2<f32>(0.0), vec2<f32>(1.0));
++    let padded_min = clamp(screen_min - pixel_pad, vec2<f32>(0.0), vec2<f32>(1.0));
++    let padded_max = clamp(screen_max + pixel_pad, vec2<f32>(0.0), vec2<f32>(1.0));
+     if padded_min.x >= padded_max.x || padded_min.y >= padded_max.y {
+         return false;
+     }
+@@ -120,13 +106,10 @@ fn is_occluded(corners: array<vec3<f32>, 8>) -> bool {
+         }
+     }
+     let occlusion_bias = max(hiz_depth * 0.02, 0.0025);
+-    return projected.nearest_z < hiz_depth - occlusion_bias;
++    return nearest_z < hiz_depth - occlusion_bias;
+ }
+ 
+-fn compute_normal_matrix(model: mat4x4<f32>) -> mat3x3<f32> {
+-    let a = model[0].xyz;
+-    let b = model[1].xyz;
+-    let c = model[2].xyz;
++fn compute_normal_matrix(a: vec3<f32>, b: vec3<f32>, c: vec3<f32>) -> mat3x3<f32> {
+     let cofactor_0 = cross(b, c);
+     let cofactor_1 = cross(c, a);
+     let cofactor_2 = cross(a, b);
+@@ -154,33 +137,37 @@ fn main(@builtin(global_invocation_id) global_id: vec3<u32>) {
+         return;
+     }
+ 
+-    let object = objects[object_index];
+ 
+-    if object.batch_id == 0xFFFFFFFFu {
++    if objects[object_index].batch_id == 0xFFFFFFFFu {
+         return;
+     }
+ 
+-    if (object.culling_mask & culling.camera_culling_mask) == 0u {
++    if (objects[object_index].culling_mask & culling.camera_culling_mask) == 0u {
+         return;
+     }
+ 
+-    if object.visible == 0u {
++    if objects[object_index].visible == 0u {
+         return;
+     }
+ 
+-    let bounds = mesh_bounds[object.mesh_id];
+-    let transform = transforms[object.transform_index];
++    let bounds = mesh_bounds[objects[object_index].mesh_id];
++    let model = transforms[objects[object_index].transform_index].model;
+     let local_center = vec4<f32>(bounds.center, 1.0);
+-    let world_center = transform.model * local_center;
++    let world_center = model * local_center;
+     let world_pos = world_center.xyz;
+-    let scale_x = length(vec3<f32>(transform.model[0][0], transform.model[0][1], transform.model[0][2]));
+-    let scale_y = length(vec3<f32>(transform.model[1][0], transform.model[1][1], transform.model[1][2]));
+-    let scale_z = length(vec3<f32>(transform.model[2][0], transform.model[2][1], transform.model[2][2]));
++    let scale_x = length(vec3<f32>(model[0][0], model[0][1], model[0][2]));
++    let scale_y = length(vec3<f32>(model[1][0], model[1][1], model[1][2]));
++    let scale_z = length(vec3<f32>(model[2][0], model[2][1], model[2][2]));
+     let max_scale = max(max(scale_x, scale_y), scale_z);
+     let bounding_radius = max_scale * bounds.radius;
+ 
+-    var visible = culling.frustum_enabled == 0u
+-        || sphere_in_frustum(culling.frustum_planes, world_pos, bounding_radius);
++    var visible = true;
++    if culling.frustum_enabled != 0u {
++        for (var i = 0u; i < 6u; i += 1u) {
++            let plane = culling.frustum_planes[i];
++            if dot(plane.xyz, world_pos) + plane.w < -bounding_radius { visible = false; }
++        }
++    }
+ 
+     var screen_diameter = 0.0;
+     if visible {
+@@ -193,33 +180,22 @@ fn main(@builtin(global_invocation_id) global_id: vec3<u32>) {
+         }
+     }
+ 
+-    if visible && culling.occlusion_enabled != 0u && object.is_overlay == 0u && object.skip_occlusion == 0u {
++    if visible && culling.occlusion_enabled != 0u && objects[object_index].is_overlay == 0u && objects[object_index].skip_occlusion == 0u {
+         let lo = bounds.center - vec3<f32>(bounds.radius);
+         let hi = bounds.center + vec3<f32>(bounds.radius);
+-        let model = transform.model;
+         let edge0 = model[0].xyz * (hi.x - lo.x);
+         let edge1 = model[1].xyz * (hi.y - lo.y);
+         let edge2 = model[2].xyz * (hi.z - lo.z);
+         let base = (model * vec4<f32>(lo, 1.0)).xyz;
+-        let corners = array<vec3<f32>, 8>(
+-            base,
+-            base + edge0,
+-            base + edge1,
+-            base + edge0 + edge1,
+-            base + edge2,
+-            base + edge0 + edge2,
+-            base + edge1 + edge2,
+-            base + edge0 + edge1 + edge2,
+-        );
+-        if is_occluded(corners) {
++        if is_occluded(base, edge0, edge1, edge2) {
+             visible = false;
+         }
+     }
+ 
+     if visible {
+-        transforms[object.transform_index].normal_matrix = compute_normal_matrix(transform.model);
++        transforms[objects[object_index].transform_index].normal_matrix = compute_normal_matrix(model[0].xyz, model[1].xyz, model[2].xyz);
+ 
+-        let target_batch = object.batch_id;
++        let target_batch = objects[object_index].batch_id;
+         let write_index = atomicAdd(&indirect_commands[target_batch].instance_count, 1u);
+         let first_instance = indirect_commands[target_batch].first_instance;
+         visible_indices[first_instance + write_index] = object_index;
+diff --git a/crates/plugins/draw/nightshade-wgpu-geometry/src/shaders/mesh_oit.wgsl b/crates/plugins/draw/nightshade-wgpu-geometry/src/shaders/mesh_oit.wgsl
+index a26b8bc..ab1f144 100644
+--- a/crates/plugins/draw/nightshade-wgpu-geometry/src/shaders/mesh_oit.wgsl
++++ b/crates/plugins/draw/nightshade-wgpu-geometry/src/shaders/mesh_oit.wgsl
+@@ -90,7 +90,11 @@ struct VertexOutput {
+     @location(5) instance_tint: vec4<f32>,
+     @location(6) vertex_color: vec4<f32>,
+     @location(7) world_tangent: vec4<f32>,
++#ifdef WEBGPU_PERSPECTIVE
++    @location(8) @interpolate(perspective) view_depth: f32,
++#else
+     @location(8) @interpolate(linear) view_depth: f32,
++#endif
+     @location(9) @interpolate(flat) flip_winding: u32,
+     @location(10) @interpolate(flat) world_scale_factor: f32,
+     @location(11) @interpolate(flat) entity_id: u32,
+@@ -280,10 +284,19 @@ fn vs_main(
+     out.flip_winding = object.flip_winding;
+     out.tex_coords = in.tex_coords;
+     out.tex_coords_1 = in.tex_coords_1;
++#ifdef WEB_COMPAT
++    out.instance_tint = instance_custom_data[object.transform_index] * materials[out.material_id].base_color;
++#else
+     out.instance_tint = instance_custom_data[object.transform_index];
++#endif
+     out.vertex_color = in.color;
+     out.entity_id = object.entity_id;
+ 
++    // Encode screen-linear values into perspective varyings. Fragment position.w
++    // supplies the reciprocal interpolation denominator for exact reconstruction.
++#ifdef WEBGPU_PERSPECTIVE
++    out.view_depth = out.view_depth * out.position.w;
++#endif
+     return out;
+ }
+ 
+@@ -412,8 +425,15 @@ fn fs_blend_opaque_prepass(in: VertexOutput, @builtin(front_facing) is_front_fac
+     }
+ }
+ 
++#ifndef WEB_COMPAT
+ @fragment
+ fn fs_main(in: VertexOutput, @builtin(front_facing) is_front_face: bool) -> OITOutput {
++#ifdef WEBGPU_PERSPECTIVE
++    let screen_linear_depth = in.view_depth * in.position.w;
++#else
++    let screen_linear_depth = in.view_depth;
++#endif
++
+     let material_filter_scale = select(0.0, 1.0, uniforms.material_filtering != 0u);
+     material_uv0_ddx = dpdx(in.tex_coords) * material_filter_scale;
+     material_uv0_ddy = dpdy(in.tex_coords) * material_filter_scale;
+@@ -735,7 +755,7 @@ fn fs_main(in: VertexOutput, @builtin(front_facing) is_front_face: bool) -> OITO
+             Lo = Lo + light_contribution * sky_access;
+         }
+ 
+-        let cluster_index = get_cluster_index(in.position.xy, in.view_depth);
++        let cluster_index = get_cluster_index(in.position.xy, screen_linear_depth);
+         let grid = light_grid[cluster_index];
+         let base_offset = cluster_index * MAX_LIGHTS_PER_CLUSTER;
+ 
+@@ -899,7 +919,7 @@ fn fs_main(in: VertexOutput, @builtin(front_facing) is_front_face: bool) -> OITO
+     if transmission_factor > 0.0 {
+         alpha = 1.0;
+     }
+-    let w = weight(in.view_depth, alpha);
++    let w = weight(screen_linear_depth, alpha);
+ 
+     var out: OITOutput;
+     final_color = clamp(select(vec3<f32>(0.0), final_color, final_color == final_color), vec3<f32>(0.0), vec3<f32>(65000.0));
+@@ -917,3 +937,4 @@ fn fs_main(in: VertexOutput, @builtin(front_facing) is_front_face: bool) -> OITO
+ 
+     return out;
+ }
++#endif
+diff --git a/crates/plugins/draw/nightshade-wgpu-geometry/src/shaders/skinned_mesh.wgsl b/crates/plugins/draw/nightshade-wgpu-geometry/src/shaders/skinned_mesh.wgsl
+index 84b0586..e689131 100644
+--- a/crates/plugins/draw/nightshade-wgpu-geometry/src/shaders/skinned_mesh.wgsl
++++ b/crates/plugins/draw/nightshade-wgpu-geometry/src/shaders/skinned_mesh.wgsl
+@@ -92,7 +92,11 @@ struct VertexOutput {
+     @location(5) shadow_pos: vec4<f32>,
+     @location(6) instance_tint: vec4<f32>,
+     @location(7) vertex_color: vec4<f32>,
++#ifdef WEBGPU_PERSPECTIVE
++    @location(8) @interpolate(perspective) tex_coords_affine: vec2<f32>,
++#else
+     @location(8) @interpolate(linear) tex_coords_affine: vec2<f32>,
++#endif
+     @location(9) @interpolate(flat) world_scale_factor: f32,
+     @location(10) world_tangent: vec4<f32>,
+     @location(11) @interpolate(flat) entity_id: u32,
+@@ -371,7 +375,11 @@ fn vs_main(
+     let mat = materials[object.material_id];
+     out.tex_coords_affine = texture_uv(in.tex_coords, in.tex_coords_1, mat.base_transform, uniforms.time);
+     out.world_scale_factor = blended_scale;
++#ifdef WEB_COMPAT
++    out.instance_tint = instance_custom_data[instance_id] * materials[out.material_id].base_color;
++#else
+     out.instance_tint = instance_custom_data[instance_id];
++#endif
+     out.vertex_color = in.color;
+ 
+     let shadow_offset_position = world_position.xyz + skinned_normal * uniforms.shadow_normal_bias;
+@@ -387,6 +395,14 @@ fn vs_main(
+     );
+     out.view_normal = normalize(view_mat3 * skinned_normal);
+ 
++    // Encode screen-linear values into perspective varyings. Fragment position.w
++    // supplies the reciprocal interpolation denominator for exact reconstruction.
++    // Compact materials do not consume affine UVs; keep their vertex output unchanged.
++#ifdef WEBGPU_PERSPECTIVE
++#ifndef WEB_COMPAT
++    out.tex_coords_affine = out.tex_coords_affine * out.position.w;
++#endif
++#endif
+     return out;
+ }
+ 
+@@ -855,8 +871,15 @@ fn getLightIntensity(light: Light, point_to_light: vec3<f32>, world_pos: vec3<f3
+     return range_attenuation * spot_attenuation * light.color.rgb * cookie_tint;
+ }
+ 
++#ifndef WEB_COMPAT
+ @fragment
+ fn fs_main(in: VertexOutput, @builtin(front_facing) is_front_face: bool) -> FragmentOutput {
++#ifdef WEBGPU_PERSPECTIVE
++    let screen_linear_uv = in.tex_coords_affine * in.position.w;
++#else
++    let screen_linear_uv = in.tex_coords_affine;
++#endif
++
+     let material_filter_scale = select(0.0, 1.0, uniforms.material_filtering != 0u);
+     material_uv0_ddx = dpdx(in.tex_coords) * material_filter_scale;
+     material_uv0_ddy = dpdy(in.tex_coords) * material_filter_scale;
+@@ -940,7 +963,7 @@ fn fs_main(in: VertexOutput, @builtin(front_facing) is_front_face: bool) -> Frag
+         vec4<f32>(1.0),
+         sample_atlas_srgb(
+             material.base_layer,
+-            select(base_uv, in.tex_coords_affine, uniforms.affine_enabled > 0u),
++            select(base_uv, screen_linear_uv, uniforms.affine_enabled > 0u),
+             in.tex_coords_1.x,
+             material.atlas_cells,
+             texture_uv_grad(material.base_transform),
+@@ -1571,3 +1594,4 @@ fn fs_main(in: VertexOutput, @builtin(front_facing) is_front_face: bool) -> Frag
+     output.view_normal = vec4<f32>(normalize(in.view_normal), reflectivity);
+     return output;
+ }
++#endif
+diff --git a/crates/plugins/draw/nightshade-wgpu-geometry/src/shaders/skinned_mesh_oit.wgsl b/crates/plugins/draw/nightshade-wgpu-geometry/src/shaders/skinned_mesh_oit.wgsl
+index 7a9b8b5..becd222 100644
+--- a/crates/plugins/draw/nightshade-wgpu-geometry/src/shaders/skinned_mesh_oit.wgsl
++++ b/crates/plugins/draw/nightshade-wgpu-geometry/src/shaders/skinned_mesh_oit.wgsl
+@@ -92,7 +92,11 @@ struct VertexOutput {
+     @location(5) instance_tint: vec4<f32>,
+     @location(6) vertex_color: vec4<f32>,
+     @location(7) world_tangent: vec4<f32>,
++#ifdef WEBGPU_PERSPECTIVE
++    @location(8) @interpolate(perspective) view_depth: f32,
++#else
+     @location(8) @interpolate(linear) view_depth: f32,
++#endif
+     @location(9) @interpolate(flat) world_scale_factor: f32,
+     @location(10) @interpolate(flat) entity_id: u32,
+     @location(11) prev_world_pos: vec3<f32>,
+@@ -318,12 +322,21 @@ fn vs_main(
+     out.world_scale_factor = blended_scale;
+     out.tex_coords = in.tex_coords;
+     out.tex_coords_1 = in.tex_coords_1;
++#ifdef WEB_COMPAT
++    out.instance_tint = instance_custom_data[instance_id] * materials[out.material_id].base_color;
++#else
+     out.instance_tint = instance_custom_data[instance_id];
++#endif
+     out.vertex_color = in.color;
+     out.view_depth = -view_position.z;
+     out.entity_id = object.entity_id;
+     out.flip_winding = object.flip_winding;
+ 
++    // Encode screen-linear values into perspective varyings. Fragment position.w
++    // supplies the reciprocal interpolation denominator for exact reconstruction.
++#ifdef WEBGPU_PERSPECTIVE
++    out.view_depth = out.view_depth * out.position.w;
++#endif
+     return out;
+ }
+ 
+@@ -452,8 +465,15 @@ fn fs_blend_opaque_prepass(in: VertexOutput, @builtin(front_facing) is_front_fac
+     }
+ }
+ 
++#ifndef WEB_COMPAT
+ @fragment
+ fn fs_main(in: VertexOutput, @builtin(front_facing) is_front_face: bool) -> OITOutput {
++#ifdef WEBGPU_PERSPECTIVE
++    let screen_linear_depth = in.view_depth * in.position.w;
++#else
++    let screen_linear_depth = in.view_depth;
++#endif
++
+     let material_filter_scale = select(0.0, 1.0, uniforms.material_filtering != 0u);
+     material_uv0_ddx = dpdx(in.tex_coords) * material_filter_scale;
+     material_uv0_ddy = dpdy(in.tex_coords) * material_filter_scale;
+@@ -775,7 +795,7 @@ fn fs_main(in: VertexOutput, @builtin(front_facing) is_front_face: bool) -> OITO
+             Lo = Lo + light_contribution * sky_access;
+         }
+ 
+-        let cluster_index = get_cluster_index(in.position.xy, in.view_depth);
++        let cluster_index = get_cluster_index(in.position.xy, screen_linear_depth);
+         let grid = light_grid[cluster_index];
+         let base_offset = cluster_index * MAX_LIGHTS_PER_CLUSTER;
+ 
+@@ -939,7 +959,7 @@ fn fs_main(in: VertexOutput, @builtin(front_facing) is_front_face: bool) -> OITO
+     if transmission_factor > 0.0 {
+         alpha = 1.0;
+     }
+-    let w = weight(in.view_depth, alpha);
++    let w = weight(screen_linear_depth, alpha);
+ 
+     var out: OITOutput;
+     final_color = clamp(select(vec3<f32>(0.0), final_color, final_color == final_color), vec3<f32>(0.0), vec3<f32>(65000.0));
+@@ -957,3 +977,4 @@ fn fs_main(in: VertexOutput, @builtin(front_facing) is_front_face: bool) -> OITO
+ 
+     return out;
+ }
++#endif
+diff --git a/crates/plugins/draw/nightshade-wgpu-geometry/src/systems/geometry/mesh/pass/constructor.rs b/crates/plugins/draw/nightshade-wgpu-geometry/src/systems/geometry/mesh/pass/constructor.rs
+index 8886868..bad9223 100644
+--- a/crates/plugins/draw/nightshade-wgpu-geometry/src/systems/geometry/mesh/pass/constructor.rs
++++ b/crates/plugins/draw/nightshade-wgpu-geometry/src/systems/geometry/mesh/pass/constructor.rs
+@@ -55,23 +55,28 @@ impl MeshPass {
+         let material_bindless_max = bindless_config
+             .enabled
+             .then_some(bindless_config.max_textures);
+-        let material_shader_defs: &[(&str, naga_oil::compose::ShaderDefValue)] =
+-            if bindless_config.enabled {
+-                &[("BINDLESS", naga_oil::compose::ShaderDefValue::Bool(true))]
+-            } else {
+-                &[]
+-            };
++        let compact = nightshade_wgpu::backend::stagger::use_compact_materials();
++        if compact { nightshade_wgpu::backend::stagger::checkpoint("Using compact material shaders"); }
++        let mut material_shader_defs = Vec::new();
++        if bindless_config.enabled { material_shader_defs.push(("BINDLESS", naga_oil::compose::ShaderDefValue::Bool(true))); }
++        if compact { material_shader_defs.push(("WEB_COMPAT", naga_oil::compose::ShaderDefValue::Bool(true))); }
++        if cfg!(target_arch = "wasm32") {
++            material_shader_defs.push(("WEBGPU_PERSPECTIVE", naga_oil::compose::ShaderDefValue::Bool(true)));
++        }
++        let mut oit_shader_defs = material_shader_defs.clone();
++        if compact { oit_shader_defs.push(("WEB_COMPAT_OIT", naga_oil::compose::ShaderDefValue::Bool(true))); }
++
+         let shader = composer.compile_wgsl_with_defs(
+             device,
+             "mesh.wgsl",
+-            include_str!("../../../../shaders/mesh.wgsl"),
+-            material_shader_defs,
++            &format!("{}\n{}", include_str!("../../../../shaders/mesh.wgsl"), include_str!("../../../../shaders/browser_material.wgsl")),
++            &material_shader_defs,
+         );
+         let oit_shader = composer.compile_wgsl_with_defs(
+             device,
+             "mesh_oit.wgsl",
+-            include_str!("../../../../shaders/mesh_oit.wgsl"),
+-            material_shader_defs,
++            &format!("{}\n{}", include_str!("../../../../shaders/mesh_oit.wgsl"), include_str!("../../../../shaders/browser_material.wgsl")),
++            &oit_shader_defs,
+         );
+         let composite_shader = composer.compile_wgsl(
+             device,
+@@ -195,6 +200,7 @@ impl MeshPass {
+         );
+ 
+         let oit_accum_texture = device.create_texture(&wgpu::TextureDescriptor {
++            texture_binding_view_dimension: None,
+             label: Some("OIT Accumulation Texture"),
+             size: nightshade_wgpu::backend::texture_extent(device, window_size.0, window_size.1, 1),
+             mip_level_count: 1,
+@@ -206,6 +212,7 @@ impl MeshPass {
+         });
+ 
+         let oit_reveal_texture = device.create_texture(&wgpu::TextureDescriptor {
++            texture_binding_view_dimension: None,
+             label: Some("OIT Reveal Texture"),
+             size: nightshade_wgpu::backend::texture_extent(device, window_size.0, window_size.1, 1),
+             mip_level_count: 1,
+@@ -272,6 +279,7 @@ impl MeshPass {
+         });
+ 
+         let overlay_depth_texture = device.create_texture(&wgpu::TextureDescriptor {
++            texture_binding_view_dimension: None,
+             label: Some("Overlay Depth Texture"),
+             size: nightshade_wgpu::backend::texture_extent(device, window_size.0, window_size.1, 1),
+             mip_level_count: 1,
+@@ -351,6 +359,7 @@ impl MeshPass {
+             &nightshade_wgpu::backend::placeholder::TRANSPARENT_RGBA16,
+         );
+         let dummy_cubemap_view = dummy_cubemap.create_view(&wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+             dimension: Some(wgpu::TextureViewDimension::Cube),
+             ..Default::default()
+         });
+@@ -368,7 +377,7 @@ impl MeshPass {
+             &texture_bind_group_layout,
+             color_format,
+             depth_format,
+-            material_shader_defs,
++            &material_shader_defs,
+         );
+         let air_reads = air.reads();
+ 
+@@ -1185,6 +1194,7 @@ impl MeshPass {
+         let mut mip_views = Vec::with_capacity(mip_count as usize);
+         for level in 0..mip_count {
+             mip_views.push(texture.create_view(&wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+                 label: Some("Mesh Transmission Mip View"),
+                 base_mip_level: level,
+                 mip_level_count: Some(1),
+diff --git a/crates/plugins/draw/nightshade-wgpu-geometry/src/systems/geometry/skinned_mesh/pass/constructor.rs b/crates/plugins/draw/nightshade-wgpu-geometry/src/systems/geometry/skinned_mesh/pass/constructor.rs
+index b1ccda5..19842ea 100644
+--- a/crates/plugins/draw/nightshade-wgpu-geometry/src/systems/geometry/skinned_mesh/pass/constructor.rs
++++ b/crates/plugins/draw/nightshade-wgpu-geometry/src/systems/geometry/skinned_mesh/pass/constructor.rs
+@@ -44,12 +44,17 @@ impl SkinnedMeshPass {
+         let material_bindless_max = bindless_config
+             .enabled
+             .then_some(bindless_config.max_textures);
+-        let material_shader_defs: &[(&str, naga_oil::compose::ShaderDefValue)] =
+-            if bindless_config.enabled {
+-                &[("BINDLESS", naga_oil::compose::ShaderDefValue::Bool(true))]
+-            } else {
+-                &[]
+-            };
++        let compact = nightshade_wgpu::backend::stagger::use_compact_materials();
++        if compact { nightshade_wgpu::backend::stagger::checkpoint("Using compact material shaders"); }
++        let mut material_shader_defs = Vec::new();
++        if bindless_config.enabled { material_shader_defs.push(("BINDLESS", naga_oil::compose::ShaderDefValue::Bool(true))); }
++        if compact { material_shader_defs.push(("WEB_COMPAT", naga_oil::compose::ShaderDefValue::Bool(true))); }
++        if cfg!(target_arch = "wasm32") {
++            material_shader_defs.push(("WEBGPU_PERSPECTIVE", naga_oil::compose::ShaderDefValue::Bool(true)));
++        }
++        let mut oit_shader_defs = material_shader_defs.clone();
++        if compact { oit_shader_defs.push(("WEB_COMPAT_OIT", naga_oil::compose::ShaderDefValue::Bool(true))); }
++
+         let skinning_compute_shader = composer.compile_wgsl(
+             device,
+             "skinning_compute.wgsl",
+@@ -58,8 +63,8 @@ impl SkinnedMeshPass {
+         let skinned_mesh_shader = composer.compile_wgsl_with_defs(
+             device,
+             "skinned_mesh.wgsl",
+-            include_str!("../../../../shaders/skinned_mesh.wgsl"),
+-            material_shader_defs,
++            &format!("{}\n{}", include_str!("../../../../shaders/skinned_mesh.wgsl"), include_str!("../../../../shaders/browser_material.wgsl")),
++            &material_shader_defs,
+         );
+ 
+         let bone_transforms_buffer = build::storage(
+@@ -334,6 +339,7 @@ impl SkinnedMeshPass {
+             "Skinned Mesh Dummy Depth Texture",
+         );
+         let dummy_depth_view = dummy_depth_texture.create_view(&wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+             label: Some("Skinned Mesh Dummy Depth View"),
+             ..Default::default()
+         });
+@@ -358,6 +364,7 @@ impl SkinnedMeshPass {
+             &nightshade_wgpu::backend::placeholder::TRANSPARENT_RGBA8,
+         );
+         let dummy_ibl_cube_view = dummy_ibl_cube.create_view(&wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+             dimension: Some(wgpu::TextureViewDimension::Cube),
+             ..Default::default()
+         });
+@@ -427,6 +434,7 @@ impl SkinnedMeshPass {
+             wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+         );
+         let dummy_white_view = dummy_white_texture.create_view(&wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+             label: Some("Skinned Mesh Dummy White View"),
+             ..Default::default()
+         });
+@@ -440,6 +448,7 @@ impl SkinnedMeshPass {
+             wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+         );
+         let dummy_cube_view = dummy_cube_texture.create_view(&wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+             label: Some("Skinned Mesh Dummy Cube View"),
+             dimension: Some(wgpu::TextureViewDimension::Cube),
+             ..Default::default()
+@@ -559,8 +568,8 @@ impl SkinnedMeshPass {
+         let skinned_mesh_oit_shader = composer.compile_wgsl_with_defs(
+             device,
+             "skinned_mesh_oit.wgsl",
+-            include_str!("../../../../shaders/skinned_mesh_oit.wgsl"),
+-            material_shader_defs,
++            &format!("{}\n{}", include_str!("../../../../shaders/skinned_mesh_oit.wgsl"), include_str!("../../../../shaders/browser_material.wgsl")),
++            &oit_shader_defs,
+         );
+ 
+         let oit_render_pipeline = build::Pipe::new(
+diff --git a/crates/plugins/draw/nightshade-wgpu-near/src/systems/near.rs b/crates/plugins/draw/nightshade-wgpu-near/src/systems/near.rs
+index edab920..9d520e5 100644
+--- a/crates/plugins/draw/nightshade-wgpu-near/src/systems/near.rs
++++ b/crates/plugins/draw/nightshade-wgpu-near/src/systems/near.rs
+@@ -227,7 +227,15 @@ fn collect(
+         return;
+     };
+     {
+-        let view = parts.staging.slice(..).get_mapped_range();
++        let view = match parts.staging.slice(..).get_mapped_range() {
++            Ok(view) => view,
++            Err(_) => {
++                parts.staging.unmap();
++                gpu.pending = false;
++                gpu.ready.store(false, Ordering::Relaxed);
++                return;
++            }
++        };
+         let read: &[f32] = bytemuck::cast_slice(&view);
+         let asked = gpu.tags.len();
+         answers.answers.clear();
+diff --git a/crates/plugins/draw/nightshade-wgpu-particles/src/systems/particles.rs b/crates/plugins/draw/nightshade-wgpu-particles/src/systems/particles.rs
+index 44a9323..dd29519 100644
+--- a/crates/plugins/draw/nightshade-wgpu-particles/src/systems/particles.rs
++++ b/crates/plugins/draw/nightshade-wgpu-particles/src/systems/particles.rs
+@@ -12,6 +12,9 @@ use nightshade_wgpu_geometry::backend::OverlaySubPass;
+ use std::collections::HashMap;
+ use wgpu::util::DeviceExt;
+ 
++#[cfg(target_arch = "wasm32")]
++const MAX_PARTICLES: u32 = 32_768;
++#[cfg(not(target_arch = "wasm32"))]
+ const MAX_PARTICLES: u32 = 1_000_000;
+ const MAX_EMITTERS: u32 = 512;
+ const WORKGROUP_SIZE: u32 = 256;
+@@ -116,6 +119,9 @@ struct CameraUniforms {
+     camera_up: [f32; 4],
+ }
+ 
++#[cfg(target_arch = "wasm32")]
++const PARTICLE_TEXTURE_SIZE: u32 = 128;
++#[cfg(not(target_arch = "wasm32"))]
+ const PARTICLE_TEXTURE_SIZE: u32 = 512;
+ 
+ fn layer_pixels(upload: &ParticleTextureUpload) -> Option<std::borrow::Cow<'_, [u8]>> {
+@@ -134,6 +140,9 @@ fn layer_pixels(upload: &ParticleTextureUpload) -> Option<std::borrow::Cow<'_, [
+     );
+     Some(std::borrow::Cow::Owned(scaled.into_raw()))
+ }
++#[cfg(target_arch = "wasm32")]
++const MAX_PARTICLE_TEXTURES: u32 = 16;
++#[cfg(not(target_arch = "wasm32"))]
+ const MAX_PARTICLE_TEXTURES: u32 = 64;
+ 
+ pub struct ParticlePass {
+@@ -310,6 +319,7 @@ impl ParticlePass {
+         );
+ 
+         let texture_array = device.create_texture(&wgpu::TextureDescriptor {
++            texture_binding_view_dimension: None,
+             label: Some("Particle Texture Array"),
+             size: nightshade_wgpu::backend::texture_extent(
+                 device,
+diff --git a/crates/plugins/draw/nightshade-wgpu-screenspace/src/systems/ssao.rs b/crates/plugins/draw/nightshade-wgpu-screenspace/src/systems/ssao.rs
+index a2199e7..5f2227a 100644
+--- a/crates/plugins/draw/nightshade-wgpu-screenspace/src/systems/ssao.rs
++++ b/crates/plugins/draw/nightshade-wgpu-screenspace/src/systems/ssao.rs
+@@ -69,6 +69,7 @@ impl SsaoPass {
+         });
+ 
+         let noise_texture = device.create_texture(&wgpu::TextureDescriptor {
++            texture_binding_view_dimension: None,
+             label: Some("SSAO Noise Texture"),
+             size: nightshade_wgpu::backend::texture_extent(device, NOISE_SIZE, NOISE_SIZE, 1),
+             mip_level_count: 1,
+diff --git a/crates/plugins/draw/nightshade-wgpu-screenspace/src/systems/ssgi.rs b/crates/plugins/draw/nightshade-wgpu-screenspace/src/systems/ssgi.rs
+index da3389f..8a4e808 100644
+--- a/crates/plugins/draw/nightshade-wgpu-screenspace/src/systems/ssgi.rs
++++ b/crates/plugins/draw/nightshade-wgpu-screenspace/src/systems/ssgi.rs
+@@ -68,6 +68,7 @@ impl SsgiPass {
+         });
+ 
+         let noise_texture = device.create_texture(&wgpu::TextureDescriptor {
++            texture_binding_view_dimension: None,
+             label: Some("SSGI Noise Texture"),
+             size: nightshade_wgpu::backend::texture_extent(device, NOISE_SIZE, NOISE_SIZE, 1),
+             mip_level_count: 1,
+diff --git a/crates/plugins/draw/nightshade-wgpu-sdf/src/systems/cache.rs b/crates/plugins/draw/nightshade-wgpu-sdf/src/systems/cache.rs
+index ed87dac..29e5f57 100644
+--- a/crates/plugins/draw/nightshade-wgpu-sdf/src/systems/cache.rs
++++ b/crates/plugins/draw/nightshade-wgpu-sdf/src/systems/cache.rs
+@@ -229,6 +229,7 @@ impl SdfCachePass {
+ 
+         let atlas = device
+             .create_texture(&wgpu::TextureDescriptor {
++            texture_binding_view_dimension: None,
+                 label: Some("Sdf Brick Atlas"),
+                 size: wgpu::Extent3d {
+                     width: ATLAS_TEXELS,
+@@ -248,6 +249,7 @@ impl SdfCachePass {
+         let cast_size = (caps::CASCADE_ATLAS_SIZE / SHADOW_SHRINK).max(1);
+         let cast = device
+             .create_texture(&wgpu::TextureDescriptor {
++            texture_binding_view_dimension: None,
+                 label: Some("Sdf Shadow Cast"),
+                 size: wgpu::Extent3d {
+                     width: cast_size,
+diff --git a/crates/plugins/draw/nightshade-wgpu-sdf/src/systems/sdf.rs b/crates/plugins/draw/nightshade-wgpu-sdf/src/systems/sdf.rs
+index cf820c4..5e2a2d0 100644
+--- a/crates/plugins/draw/nightshade-wgpu-sdf/src/systems/sdf.rs
++++ b/crates/plugins/draw/nightshade-wgpu-sdf/src/systems/sdf.rs
+@@ -13,8 +13,10 @@ pub(crate) const SDF_PASS: &str = "sdf_pass";
+ pub(crate) const SDF_CACHE_PASS: &str = "sdf_cache_pass";
+ 
+ pub(crate) const MAX_LEVELS: u32 = 12;
+-pub(crate) const MAX_SIDE: u32 = 64;
+-pub(crate) const ATLAS_BRICKS: u32 = 56;
++// Browser viewers share memory with GPUI, audio and the tab. The desktop
++// SDF cache alone reserves a 448-cubed RGBA atlas before any SDF is visible.
++pub(crate) const MAX_SIDE: u32 = if cfg!(target_arch = "wasm32") { 32 } else { 64 };
++pub(crate) const ATLAS_BRICKS: u32 = if cfg!(target_arch = "wasm32") { 16 } else { 56 };
+ pub(crate) const ATLAS_TEXELS: u32 = ATLAS_BRICKS * SDF_BRICK_SAMPLES;
+ pub(crate) const MAX_BRICKS: u32 = ATLAS_BRICKS * ATLAS_BRICKS * ATLAS_BRICKS;
+ pub(crate) const MAX_POINTERS: u32 = MAX_LEVELS * MAX_SIDE * MAX_SIDE * MAX_SIDE;
+@@ -370,6 +372,7 @@ impl SdfMarchPass {
+             &placeholder::TRANSPARENT_RGBA16,
+         )
+         .create_view(&wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+             dimension: Some(wgpu::TextureViewDimension::Cube),
+             ..Default::default()
+         });
+diff --git a/crates/plugins/draw/nightshade-wgpu-shading/src/shaders/material_sampling.wgsl b/crates/plugins/draw/nightshade-wgpu-shading/src/shaders/material_sampling.wgsl
+index 15f23ef..23a8f16 100644
+--- a/crates/plugins/draw/nightshade-wgpu-shading/src/shaders/material_sampling.wgsl
++++ b/crates/plugins/draw/nightshade-wgpu-shading/src/shaders/material_sampling.wgsl
+@@ -1,5 +1,9 @@
+ #define_import_path nightshade_wgpu::material_sampling
+ 
++#ifdef BINDLESS
++enable wgpu_binding_array;
++#endif
++
+ const NO_LAYER: u32 = 0xFFFFFFFFu;
+ 
+ struct UvGrad {
+diff --git a/crates/plugins/draw/nightshade-wgpu-shading/src/systems/fog.rs b/crates/plugins/draw/nightshade-wgpu-shading/src/systems/fog.rs
+index 4728904..6a79535 100644
+--- a/crates/plugins/draw/nightshade-wgpu-shading/src/systems/fog.rs
++++ b/crates/plugins/draw/nightshade-wgpu-shading/src/systems/fog.rs
+@@ -59,6 +59,7 @@ pub struct Air {
+ fn create_grid(device: &wgpu::Device, label: &str) -> wgpu::TextureView {
+     device
+         .create_texture(&wgpu::TextureDescriptor {
++            texture_binding_view_dimension: None,
+             label: Some(label),
+             size: nightshade_wgpu::backend::texture_extent(device, FOG_X, FOG_Y, FOG_Z),
+             mip_level_count: 1,
+diff --git a/crates/plugins/draw/nightshade-wgpu-shading/src/systems/hiz.rs b/crates/plugins/draw/nightshade-wgpu-shading/src/systems/hiz.rs
+index f44dac4..7416e50 100644
+--- a/crates/plugins/draw/nightshade-wgpu-shading/src/systems/hiz.rs
++++ b/crates/plugins/draw/nightshade-wgpu-shading/src/systems/hiz.rs
+@@ -221,6 +221,7 @@ impl HizPass {
+         );
+ 
+         self.hiz_full_view = Some(hiz_texture.create_view(&wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+             label: Some("Hi-Z Full View"),
+             format: Some(wgpu::TextureFormat::R32Float),
+             dimension: Some(wgpu::TextureViewDimension::D2),
+@@ -237,6 +238,7 @@ impl HizPass {
+ 
+         for mip in 0..self.mip_count {
+             let view = hiz_texture.create_view(&wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+                 label: Some(&format!("Hi-Z Mip {} View", mip)),
+                 format: Some(wgpu::TextureFormat::R32Float),
+                 dimension: Some(wgpu::TextureViewDimension::D2),
+@@ -250,6 +252,7 @@ impl HizPass {
+             self.mip_views.push(view);
+ 
+             let storage_view = hiz_texture.create_view(&wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+                 label: Some(&format!("Hi-Z Mip {} Storage View", mip)),
+                 format: Some(wgpu::TextureFormat::R32Float),
+                 dimension: Some(wgpu::TextureViewDimension::D2),
+@@ -286,7 +289,7 @@ impl HizPass {
+             });
+             params_buffer
+                 .slice(..)
+-                .get_mapped_range_mut()
++                .get_mapped_range_mut().expect("new Hi-Z parameters buffer is mapped")
+                 .copy_from_slice(bytemuck::bytes_of(&params));
+             params_buffer.unmap();
+ 
+@@ -310,7 +313,7 @@ impl HizPass {
+         });
+         self.spd_params_buffer
+             .slice(..)
+-            .get_mapped_range_mut()
++            .get_mapped_range_mut().expect("new Hi-Z parameters buffer is mapped")
+             .copy_from_slice(bytemuck::bytes_of(&spd_params));
+         self.spd_params_buffer.unmap();
+     }
+diff --git a/crates/plugins/draw/nightshade-wgpu-shading/src/systems/ltc.rs b/crates/plugins/draw/nightshade-wgpu-shading/src/systems/ltc.rs
+index 027e0f9..12f4b5f 100644
+--- a/crates/plugins/draw/nightshade-wgpu-shading/src/systems/ltc.rs
++++ b/crates/plugins/draw/nightshade-wgpu-shading/src/systems/ltc.rs
+@@ -36,6 +36,7 @@ fn create_lut(
+     data: &[u8],
+ ) -> wgpu::Texture {
+     let texture = device.create_texture(&wgpu::TextureDescriptor {
++            texture_binding_view_dimension: None,
+         label: Some(label),
+         size: nightshade_wgpu::backend::texture_extent(device, LTC_LUT_SIZE, LTC_LUT_SIZE, 1),
+         mip_level_count: 1,
+diff --git a/crates/plugins/draw/nightshade-wgpu-shading/src/systems/shadow_inputs.rs b/crates/plugins/draw/nightshade-wgpu-shading/src/systems/shadow_inputs.rs
+index fc880a2..3514220 100644
+--- a/crates/plugins/draw/nightshade-wgpu-shading/src/systems/shadow_inputs.rs
++++ b/crates/plugins/draw/nightshade-wgpu-shading/src/systems/shadow_inputs.rs
+@@ -62,6 +62,7 @@ pub fn dummy_point_shadow_cubemap_view(
+         &nightshade_wgpu::backend::placeholder::FAR_R32,
+     );
+     texture.create_view(&wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+         dimension: Some(wgpu::TextureViewDimension::CubeArray),
+         ..Default::default()
+     })
+diff --git a/crates/plugins/draw/nightshade-wgpu-shadow/src/systems/shadow_depth/pass.rs b/crates/plugins/draw/nightshade-wgpu-shadow/src/systems/shadow_depth/pass.rs
+index 0a29d17..dee06be 100644
+--- a/crates/plugins/draw/nightshade-wgpu-shadow/src/systems/shadow_depth/pass.rs
++++ b/crates/plugins/draw/nightshade-wgpu-shadow/src/systems/shadow_depth/pass.rs
+@@ -649,6 +649,7 @@ impl ShadowDepthPass {
+         let point_light_layers = super::types::point_shadow_layers(device);
+         let point_light_shadow_count = super::types::point_shadow_slots(device);
+         let point_light_cubemap = device.create_texture(&wgpu::TextureDescriptor {
++            texture_binding_view_dimension: None,
+             label: Some("Point Light Shadow Cubemap Array"),
+             size: nightshade_wgpu::backend::texture_extent(
+                 device,
+@@ -666,6 +667,7 @@ impl ShadowDepthPass {
+ 
+         let point_light_cubemap_view =
+             point_light_cubemap.create_view(&wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+                 label: Some("Point Light Shadow Cubemap Array View"),
+                 format: Some(point_shadow_format),
+                 dimension: Some(wgpu::TextureViewDimension::CubeArray),
+@@ -682,6 +684,7 @@ impl ShadowDepthPass {
+             for face_index in 0..POINT_SHADOW_NUM_FACES {
+                 let layer = (light_index * POINT_SHADOW_NUM_FACES + face_index) as u32;
+                 let view = point_light_cubemap.create_view(&wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+                     label: Some(&format!(
+                         "Point Light {} Face {} View",
+                         light_index, face_index
+@@ -700,6 +703,7 @@ impl ShadowDepthPass {
+         }
+ 
+         let point_light_depth_texture = device.create_texture(&wgpu::TextureDescriptor {
++            texture_binding_view_dimension: None,
+             label: Some("Point Light Shadow Depth Texture"),
+             size: nightshade_wgpu::backend::texture_extent(
+                 device,
+diff --git a/crates/plugins/draw/nightshade-wgpu-sky/src/systems/envmap_filter.rs b/crates/plugins/draw/nightshade-wgpu-sky/src/systems/envmap_filter.rs
+index e546a64..08ce853 100644
+--- a/crates/plugins/draw/nightshade-wgpu-sky/src/systems/envmap_filter.rs
++++ b/crates/plugins/draw/nightshade-wgpu-sky/src/systems/envmap_filter.rs
+@@ -1,11 +1,13 @@
+ use nightshade_wgpu::backend::PassBuild;
+ use nightshade_wgpu::backend::build;
+ use nightshade_wgpu::wgpu;
+-const IRRADIANCE_SIZE: u32 = 64;
+-const PREFILTERED_SIZE: u32 = 512;
++// Bound first-frame IBL work on mobile GPUs; viewport resolution does not
++// reduce these offscreen filtering dispatches. Native quality stays unchanged.
++const IRRADIANCE_SIZE: u32 = if cfg!(target_arch = "wasm32") { 16 } else { 64 };
++const PREFILTERED_SIZE: u32 = if cfg!(target_arch = "wasm32") { 128 } else { 512 };
+ const PREFILTERED_MIP_LEVELS: u32 = 5;
+-const IRRADIANCE_SAMPLES: u32 = 1024;
+-const PREFILTERED_SAMPLES: u32 = 512;
++const IRRADIANCE_SAMPLES: u32 = if cfg!(target_arch = "wasm32") { 64 } else { 1024 };
++const PREFILTERED_SAMPLES: u32 = if cfg!(target_arch = "wasm32") { 64 } else { 512 };
+ 
+ const DISTRIBUTION_LAMBERTIAN: u32 = 0;
+ const DISTRIBUTION_GGX: u32 = 1;
+@@ -79,7 +81,14 @@ fn dump_cubemap_to_disk(
+         std::thread::sleep(std::time::Duration::from_millis(1));
+     }
+ 
+-    let data = buffer_slice.get_mapped_range();
++    let data = match buffer_slice.get_mapped_range() {
++        Ok(data) => data,
++        Err(error) => {
++            eprintln!("Cubemap readback failed: {error}");
++            staging_buffer.unmap();
++            return;
++        }
++    };
+ 
+     let face_names = ["+X", "-X", "+Y", "-Y", "+Z", "-Z"];
+ 
+@@ -191,6 +200,7 @@ pub fn filter_environment_map(
+     let output_usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING;
+ 
+     let irradiance_texture = device.create_texture(&wgpu::TextureDescriptor {
++            texture_binding_view_dimension: None,
+         label: Some("Irradiance Cubemap"),
+         size: nightshade_wgpu::backend::texture_extent(device, IRRADIANCE_SIZE, IRRADIANCE_SIZE, 6),
+         mip_level_count: 1,
+@@ -202,6 +212,7 @@ pub fn filter_environment_map(
+     });
+ 
+     let prefiltered_texture = device.create_texture(&wgpu::TextureDescriptor {
++            texture_binding_view_dimension: None,
+         label: Some("Prefiltered Cubemap"),
+         size: nightshade_wgpu::backend::texture_extent(
+             device,
+@@ -290,6 +301,7 @@ pub fn filter_environment_map(
+     );
+ 
+     let irradiance_storage_view = irradiance_texture.create_view(&wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+         dimension: Some(wgpu::TextureViewDimension::D2Array),
+         ..Default::default()
+     });
+@@ -372,6 +384,7 @@ pub fn filter_environment_map(
+         let roughness = mip_level as f32 / (PREFILTERED_MIP_LEVELS - 1) as f32;
+ 
+         let prefiltered_mip_view = prefiltered_texture.create_view(&wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+             dimension: Some(wgpu::TextureViewDimension::D2Array),
+             base_mip_level: mip_level,
+             mip_level_count: Some(1),
+@@ -427,11 +440,13 @@ pub fn filter_environment_map(
+     }
+ 
+     let irradiance_view = irradiance_texture.create_view(&wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+         dimension: Some(wgpu::TextureViewDimension::Cube),
+         ..Default::default()
+     });
+ 
+     let prefiltered_view = prefiltered_texture.create_view(&wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+         dimension: Some(wgpu::TextureViewDimension::Cube),
+         ..Default::default()
+     });
+diff --git a/crates/plugins/draw/nightshade-wgpu-sky/src/systems/hdr.rs b/crates/plugins/draw/nightshade-wgpu-sky/src/systems/hdr.rs
+index c8814f1..2ffed3c 100644
+--- a/crates/plugins/draw/nightshade-wgpu-sky/src/systems/hdr.rs
++++ b/crates/plugins/draw/nightshade-wgpu-sky/src/systems/hdr.rs
+@@ -3,7 +3,7 @@ use nightshade_wgpu::backend::PassBuild;
+ use nightshade_wgpu::backend::build;
+ use nightshade_wgpu::wgpu;
+ 
+-const CUBEMAP_SIZE: u32 = 1024;
++const CUBEMAP_SIZE: u32 = if cfg!(target_arch = "wasm32") { 256 } else { 1024 };
+ 
+ fn calculate_mip_count(size: u32) -> u32 {
+     (size as f32).log2().floor() as u32 + 1
+@@ -86,6 +86,7 @@ pub fn load_hdri_texture(build: PassBuild, queue: &wgpu::Queue, bytes: &[u8]) ->
+     let cubemap_usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING;
+ 
+     let cubemap = device.create_texture(&wgpu::TextureDescriptor {
++            texture_binding_view_dimension: None,
+         label: Some("Sky Cubemap Texture"),
+         size: nightshade_wgpu::backend::texture_extent(device, CUBEMAP_SIZE, CUBEMAP_SIZE, 6),
+         mip_level_count,
+@@ -100,6 +101,7 @@ pub fn load_hdri_texture(build: PassBuild, queue: &wgpu::Queue, bytes: &[u8]) ->
+     generate_cubemap_mipmaps(build, queue, &cubemap);
+ 
+     let cubemap_view = cubemap.create_view(&wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+         dimension: Some(wgpu::TextureViewDimension::Cube),
+         ..Default::default()
+     });
+@@ -124,6 +126,7 @@ fn convert_equirect_to_cubemap(
+     } = build;
+     let equirect_view = equirect_texture.create_view(&wgpu::TextureViewDescriptor::default());
+     let cubemap_storage_view = cubemap.create_view(&wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+         dimension: Some(wgpu::TextureViewDimension::D2Array),
+         base_mip_level: 0,
+         mip_level_count: Some(1),
+@@ -286,6 +289,7 @@ pub fn generate_cubemap_mipmaps(build: PassBuild, queue: &wgpu::Queue, cubemap:
+         let dst_size = CUBEMAP_SIZE >> mip_level;
+ 
+         let src_view = cubemap.create_view(&wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+             dimension: Some(wgpu::TextureViewDimension::D2Array),
+             base_mip_level: src_mip_level,
+             mip_level_count: Some(1),
+@@ -293,6 +297,7 @@ pub fn generate_cubemap_mipmaps(build: PassBuild, queue: &wgpu::Queue, cubemap:
+         });
+ 
+         let dst_view = cubemap.create_view(&wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+             dimension: Some(wgpu::TextureViewDimension::D2Array),
+             base_mip_level: mip_level,
+             mip_level_count: Some(1),
+diff --git a/crates/plugins/draw/nightshade-wgpu-sky/src/systems/ibl.rs b/crates/plugins/draw/nightshade-wgpu-sky/src/systems/ibl.rs
+index 1bec332..b7bb21b 100644
+--- a/crates/plugins/draw/nightshade-wgpu-sky/src/systems/ibl.rs
++++ b/crates/plugins/draw/nightshade-wgpu-sky/src/systems/ibl.rs
+@@ -5,6 +5,7 @@ use nightshade_wgpu::wgpu;
+ 
+ fn cube_view(texture: &wgpu::Texture) -> wgpu::TextureView {
+     texture.create_view(&wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+         dimension: Some(wgpu::TextureViewDimension::Cube),
+         ..Default::default()
+     })
+diff --git a/crates/plugins/draw/nightshade-wgpu-sky/src/systems/sky.rs b/crates/plugins/draw/nightshade-wgpu-sky/src/systems/sky.rs
+index 9e986a0..0f2c30b 100644
+--- a/crates/plugins/draw/nightshade-wgpu-sky/src/systems/sky.rs
++++ b/crates/plugins/draw/nightshade-wgpu-sky/src/systems/sky.rs
+@@ -6,7 +6,7 @@ use nightshade_wgpu::backend::build;
+ use nightshade_wgpu::backend::{PassDecl, PassExecutionContext, PassNode, PassPosition};
+ use nightshade_wgpu::wgpu;
+ 
+-const PROCEDURAL_CUBEMAP_SIZE: u32 = 1024;
++const PROCEDURAL_CUBEMAP_SIZE: u32 = if cfg!(target_arch = "wasm32") { 256 } else { 1024 };
+ 
+ fn calculate_mip_count(size: u32) -> u32 {
+     (size as f32).log2().floor() as u32 + 1
+@@ -26,6 +26,7 @@ fn create_dummy_cubemap(
+     );
+ 
+     let cubemap_view = cubemap.create_view(&wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+         dimension: Some(wgpu::TextureViewDimension::Cube),
+         ..Default::default()
+     });
+@@ -395,6 +396,7 @@ impl SkyPass {
+                 .as_ref()
+                 .unwrap()
+                 .create_view(&wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+                     dimension: Some(wgpu::TextureViewDimension::Cube),
+                     ..Default::default()
+                 });
+@@ -404,6 +406,7 @@ impl SkyPass {
+                 .as_ref()
+                 .unwrap()
+                 .create_view(&wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+                     dimension: Some(wgpu::TextureViewDimension::Cube),
+                     ..Default::default()
+                 });
+@@ -479,6 +482,7 @@ impl SkyPass {
+         let mip_level_count = calculate_mip_count(PROCEDURAL_CUBEMAP_SIZE);
+ 
+         let cubemap = device.create_texture(&wgpu::TextureDescriptor {
++            texture_binding_view_dimension: None,
+             label: Some("Procedural Sky Cubemap"),
+             size: nightshade_wgpu::backend::texture_extent(
+                 device,
+@@ -495,6 +499,7 @@ impl SkyPass {
+         });
+ 
+         let cubemap_storage_view = cubemap.create_view(&wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+             dimension: Some(wgpu::TextureViewDimension::D2Array),
+             base_mip_level: 0,
+             mip_level_count: Some(1),
+@@ -531,6 +536,7 @@ impl SkyPass {
+         generate_cubemap_mipmaps(build, queue, &cubemap);
+ 
+         let cubemap_view = cubemap.create_view(&wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+             dimension: Some(wgpu::TextureViewDimension::Cube),
+             ..Default::default()
+         });
+@@ -560,6 +566,7 @@ impl SkyPass {
+                 .as_ref()
+                 .unwrap()
+                 .create_view(&wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+                     dimension: Some(wgpu::TextureViewDimension::Cube),
+                     ..Default::default()
+                 });
+@@ -569,6 +576,7 @@ impl SkyPass {
+                 .as_ref()
+                 .unwrap()
+                 .create_view(&wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+                     dimension: Some(wgpu::TextureViewDimension::Cube),
+                     ..Default::default()
+                 });
+@@ -640,6 +648,7 @@ impl SkyPass {
+             let mip_level_count = calculate_mip_count(PROCEDURAL_CUBEMAP_SIZE);
+ 
+             let cubemap = device.create_texture(&wgpu::TextureDescriptor {
++            texture_binding_view_dimension: None,
+                 label: Some("IBL Snapshot Cubemap"),
+                 size: nightshade_wgpu::backend::texture_extent(
+                     device,
+@@ -656,6 +665,7 @@ impl SkyPass {
+             });
+ 
+             let cubemap_storage_view = cubemap.create_view(&wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+                 dimension: Some(wgpu::TextureViewDimension::D2Array),
+                 base_mip_level: 0,
+                 mip_level_count: Some(1),
+@@ -692,6 +702,7 @@ impl SkyPass {
+             generate_cubemap_mipmaps(build, queue, &cubemap);
+ 
+             let cubemap_view = cubemap.create_view(&wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+                 dimension: Some(wgpu::TextureViewDimension::Cube),
+                 ..Default::default()
+             });
+diff --git a/crates/plugins/draw/nightshade-wgpu-sprites/src/systems/sprites.rs b/crates/plugins/draw/nightshade-wgpu-sprites/src/systems/sprites.rs
+index a82f91d..5959aee 100644
+--- a/crates/plugins/draw/nightshade-wgpu-sprites/src/systems/sprites.rs
++++ b/crates/plugins/draw/nightshade-wgpu-sprites/src/systems/sprites.rs
+@@ -217,6 +217,7 @@ impl SpritePass {
+                 continue;
+             }
+             let texture = device.create_texture(&wgpu::TextureDescriptor {
++            texture_binding_view_dimension: None,
+                 label: Some("Sprite Atlas"),
+                 size: nightshade_wgpu::backend::texture_extent(device, spec.size, spec.size, 1),
+                 mip_level_count: 1,
 diff --git a/apps/viewer/src/camera_views.rs b/apps/viewer/src/camera_views.rs
 new file mode 100644
-index 0000000..0f07841
 --- /dev/null
 +++ b/apps/viewer/src/camera_views.rs
 @@ -0,0 +1,113 @@
@@ -2784,7 +5437,6 @@ index 0000000..0f07841
 +}
 diff --git a/apps/viewer/src/core.rs b/apps/viewer/src/core.rs
 new file mode 100644
-index 0000000..6c8b436
 --- /dev/null
 +++ b/apps/viewer/src/core.rs
 @@ -0,0 +1,1097 @@
@@ -3887,7 +6539,6 @@ index 0000000..6c8b436
 +}
 diff --git a/apps/viewer/src/operations.rs b/apps/viewer/src/operations.rs
 new file mode 100644
-index 0000000..1b69047
 --- /dev/null
 +++ b/apps/viewer/src/operations.rs
 @@ -0,0 +1,133 @@
@@ -4024,459 +6675,6 @@ index 0000000..1b69047
 +        assert_eq!(value["result"]["exposure"], 2.);
 +    }
 +}
-diff --git a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/caps.rs b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/caps.rs
-index 7e312d1..dc4e446 100644
---- a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/caps.rs
-+++ b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/caps.rs
-@@ -4,18 +4,18 @@ pub const MAX_AREA_LIGHTS: usize = 16;
- pub const MAX_SPOTLIGHT_SHADOWS: usize = 64;
- pub const SPOTLIGHT_ATLAS_SLOTS_PER_ROW: u32 = 8;
- pub const SPOTLIGHT_ATLAS_SIZE: u32 = if cfg!(target_arch = "wasm32") {
--    1024
-+    512
- } else {
-     4096
- };
- 
- pub const MAX_POINT_LIGHT_SHADOWS: usize = 40;
--pub const POINT_SHADOW_FACE_SIZE: u32 = 256;
-+pub const POINT_SHADOW_FACE_SIZE: u32 = if cfg!(target_arch = "wasm32") { 128 } else { 256 };
- pub const POINT_SHADOW_NUM_FACES: usize = 6;
- 
- pub const CASCADE_ATLAS_SLOTS_PER_ROW: u32 = 2;
- pub const CASCADE_ATLAS_SIZE: u32 = if cfg!(target_arch = "wasm32") {
--    4096
-+    1024
- } else {
-     8192
- };
-
-diff --git a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/shader_compose.rs b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/shader_compose.rs
-index e302c87..86674eb 100644
---- a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/shader_compose.rs
-+++ b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/shader_compose.rs
-@@ -72,12 +72,14 @@ impl ShaderComposer {
-         source: &str,
-         shader_defs: &[(&str, ShaderDefValue)],
-     ) -> wgpu::ShaderModule {
-+        super::stagger::checkpoint(&format!("Composing Nightshade shader: {label}"));
-         let module = self
-             .compose(label, source, shader_defs)
-             .unwrap_or_else(|diagnostics| {
-                 panic!("failed to compose shader {label}: {diagnostics}")
-             });
- 
-+        super::stagger::checkpoint(&format!("Submitting Nightshade shader: {label}"));
-         device.create_shader_module(wgpu::ShaderModuleDescriptor {
-             label: Some(label),
-             source: wgpu::ShaderSource::Naga(std::borrow::Cow::Owned(module)),
-
-diff --git a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/stagger.rs b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/stagger.rs
-index 0cf2c82..99b18d4 100644
---- a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/stagger.rs
-+++ b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/stagger.rs
-@@ -43,3 +43,34 @@ pub async fn drain_queued_work(queue: &wgpu::Queue) {
- 
- #[cfg(not(target_arch = "wasm32"))]
- pub async fn drain_queued_work(_queue: &wgpu::Queue) {}
-+
-+// Persist the last renderer checkpoint outside WASM, even if a browser process dies.
-+#[cfg(target_arch = "wasm32")]
-+#[wasm_bindgen::prelude::wasm_bindgen(inline_js = "export function rendererCheckpoint(stage,message,memory) { window.dispatchEvent(new CustomEvent('nightshade-stage',{detail:{stage,message,wasmMemoryBytes:memory.buffer.byteLength}})); } export function compactMaterials() { const p=new URLSearchParams(location.search); const mode=p.get('materials'); return mode==='compact'||(mode!=='full'&&(/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent)||p.has('safe'))); }")]
-+extern "C" {
-+    #[wasm_bindgen::prelude::wasm_bindgen(js_name=compactMaterials)]
-+    fn compact_materials() -> bool;
-+    #[wasm_bindgen::prelude::wasm_bindgen(js_name=rendererCheckpoint)]
-+    fn renderer_checkpoint(stage: &str, message: &str, memory: wasm_bindgen::JsValue);
-+}
-+
-+pub fn checkpoint(message: &str) {
-+    #[cfg(target_arch = "wasm32")]
-+    renderer_checkpoint("starting", message, wasm_bindgen::memory());
-+    #[cfg(not(target_arch = "wasm32"))]
-+    let _ = message;
-+}
-+
-+pub fn report_error(message: &str) {
-+    #[cfg(target_arch = "wasm32")]
-+    renderer_checkpoint("error", message, wasm_bindgen::memory());
-+    #[cfg(not(target_arch = "wasm32"))]
-+    let _ = message;
-+}
-+
-+pub fn use_compact_materials() -> bool {
-+    #[cfg(target_arch = "wasm32")]
-+    { compact_materials() }
-+    #[cfg(not(target_arch = "wasm32"))]
-+    { false }
-+}
-diff --git a/crates/plugins/draw/nightshade-wgpu-sdf/src/systems/sdf.rs b/crates/plugins/draw/nightshade-wgpu-sdf/src/systems/sdf.rs
-index cf820c4..6d2e666 100644
---- a/crates/plugins/draw/nightshade-wgpu-sdf/src/systems/sdf.rs
-+++ b/crates/plugins/draw/nightshade-wgpu-sdf/src/systems/sdf.rs
-@@ -13,8 +13,10 @@ pub(crate) const SDF_PASS: &str = "sdf_pass";
- pub(crate) const SDF_CACHE_PASS: &str = "sdf_cache_pass";
- 
- pub(crate) const MAX_LEVELS: u32 = 12;
--pub(crate) const MAX_SIDE: u32 = 64;
--pub(crate) const ATLAS_BRICKS: u32 = 56;
-+// Browser viewers share memory with GPUI, audio and the tab. The desktop
-+// SDF cache alone reserves a 448-cubed RGBA atlas before any SDF is visible.
-+pub(crate) const MAX_SIDE: u32 = if cfg!(target_arch = "wasm32") { 32 } else { 64 };
-+pub(crate) const ATLAS_BRICKS: u32 = if cfg!(target_arch = "wasm32") { 16 } else { 56 };
- pub(crate) const ATLAS_TEXELS: u32 = ATLAS_BRICKS * SDF_BRICK_SAMPLES;
- pub(crate) const MAX_BRICKS: u32 = ATLAS_BRICKS * ATLAS_BRICKS * ATLAS_BRICKS;
- pub(crate) const MAX_POINTERS: u32 = MAX_LEVELS * MAX_SIDE * MAX_SIDE * MAX_SIDE;
-
-diff --git a/crates/plugins/draw/nightshade-wgpu-sky/src/systems/envmap_filter.rs b/crates/plugins/draw/nightshade-wgpu-sky/src/systems/envmap_filter.rs
-index e546a64..5d89b71 100644
---- a/crates/plugins/draw/nightshade-wgpu-sky/src/systems/envmap_filter.rs
-+++ b/crates/plugins/draw/nightshade-wgpu-sky/src/systems/envmap_filter.rs
-@@ -1,11 +1,13 @@
- use nightshade_wgpu::backend::PassBuild;
- use nightshade_wgpu::backend::build;
- use nightshade_wgpu::wgpu;
--const IRRADIANCE_SIZE: u32 = 64;
--const PREFILTERED_SIZE: u32 = 512;
-+// Bound first-frame IBL work on mobile GPUs; viewport resolution does not
-+// reduce these offscreen filtering dispatches. Native quality stays unchanged.
-+const IRRADIANCE_SIZE: u32 = if cfg!(target_arch = "wasm32") { 16 } else { 64 };
-+const PREFILTERED_SIZE: u32 = if cfg!(target_arch = "wasm32") { 128 } else { 512 };
- const PREFILTERED_MIP_LEVELS: u32 = 5;
--const IRRADIANCE_SAMPLES: u32 = 1024;
--const PREFILTERED_SAMPLES: u32 = 512;
-+const IRRADIANCE_SAMPLES: u32 = if cfg!(target_arch = "wasm32") { 64 } else { 1024 };
-+const PREFILTERED_SAMPLES: u32 = if cfg!(target_arch = "wasm32") { 64 } else { 512 };
- 
- const DISTRIBUTION_LAMBERTIAN: u32 = 0;
- const DISTRIBUTION_GGX: u32 = 1;
-
-diff --git a/crates/plugins/draw/nightshade-wgpu-sky/src/systems/sky.rs b/crates/plugins/draw/nightshade-wgpu-sky/src/systems/sky.rs
-index 9e986a0..f3bd99b 100644
---- a/crates/plugins/draw/nightshade-wgpu-sky/src/systems/sky.rs
-+++ b/crates/plugins/draw/nightshade-wgpu-sky/src/systems/sky.rs
-@@ -6,7 +6,7 @@ use nightshade_wgpu::backend::build;
- use nightshade_wgpu::backend::{PassDecl, PassExecutionContext, PassNode, PassPosition};
- use nightshade_wgpu::wgpu;
- 
--const PROCEDURAL_CUBEMAP_SIZE: u32 = 1024;
-+const PROCEDURAL_CUBEMAP_SIZE: u32 = if cfg!(target_arch = "wasm32") { 256 } else { 1024 };
- 
- fn calculate_mip_count(size: u32) -> u32 {
-     (size as f32).log2().floor() as u32 + 1
-
-diff --git a/crates/plugins/draw/nightshade-wgpu-sky/src/systems/hdr.rs b/crates/plugins/draw/nightshade-wgpu-sky/src/systems/hdr.rs
-index c8814f1..39d5971 100644
---- a/crates/plugins/draw/nightshade-wgpu-sky/src/systems/hdr.rs
-+++ b/crates/plugins/draw/nightshade-wgpu-sky/src/systems/hdr.rs
-@@ -3,7 +3,7 @@ use nightshade_wgpu::backend::PassBuild;
- use nightshade_wgpu::backend::build;
- use nightshade_wgpu::wgpu;
- 
--const CUBEMAP_SIZE: u32 = 1024;
-+const CUBEMAP_SIZE: u32 = if cfg!(target_arch = "wasm32") { 256 } else { 1024 };
- 
- fn calculate_mip_count(size: u32) -> u32 {
-     (size as f32).log2().floor() as u32 + 1
-
-diff --git a/crates/plugins/draw/nightshade-wgpu-geometry/src/shaders/mesh.wgsl b/crates/plugins/draw/nightshade-wgpu-geometry/src/shaders/mesh.wgsl
-index f88a25d..4429ed3 100644
---- a/crates/plugins/draw/nightshade-wgpu-geometry/src/shaders/mesh.wgsl
-+++ b/crates/plugins/draw/nightshade-wgpu-geometry/src/shaders/mesh.wgsl
-@@ -90,7 +90,11 @@ struct VertexOutput {
-     @location(5) shadow_pos: vec4<f32>,
-     @location(6) instance_tint: vec4<f32>,
-     @location(7) vertex_color: vec4<f32>,
-+#ifdef WEBGPU_PERSPECTIVE
-+    @location(8) @interpolate(perspective) tex_coords_affine: vec2<f32>,
-+#else
-     @location(8) @interpolate(linear) tex_coords_affine: vec2<f32>,
-+#endif
-     @location(9) @interpolate(flat) world_scale_factor: f32,
-     @location(10) prev_world_pos: vec3<f32>,
-     @location(11) world_tangent: vec4<f32>,
-@@ -347,7 +351,11 @@ fn vs_main(
-     out.tex_coords_affine = texture_uv(in.tex_coords, in.tex_coords_1, mat.base_transform, uniforms.time);
-     out.world_scale_factor = (length(model_mat3[0]) + length(model_mat3[1]) + length(model_mat3[2])) / 3.0;
-     out.prev_world_pos = (prev_transforms[object.transform_index].model * vec4<f32>(position, 1.0)).xyz;
-+#ifdef WEB_COMPAT
-+    out.instance_tint = instance_custom_data[object.transform_index] * materials[out.material_id].base_color;
-+#else
-     out.instance_tint = instance_custom_data[object.transform_index];
-+#endif
-     out.vertex_color = in.color;
- 
-     let shadow_offset_position = world_position.xyz + world_normal * uniforms.shadow_normal_bias;
-@@ -364,6 +372,14 @@ fn vs_main(
-     );
-     out.view_normal = normalize(view_mat3 * world_normal);
- 
-+    // Encode screen-linear values into perspective varyings. Fragment position.w
-+    // supplies the reciprocal interpolation denominator for exact reconstruction.
-+    // Compact materials do not consume affine UVs; keep their vertex output unchanged.
-+#ifdef WEBGPU_PERSPECTIVE
-+#ifndef WEB_COMPAT
-+    out.tex_coords_affine = out.tex_coords_affine * out.position.w;
-+#endif
-+#endif
-     return out;
- }
- 
-@@ -832,8 +848,15 @@ fn getLightIntensity(light: Light, point_to_light: vec3<f32>, world_pos: vec3<f3
-     return range_attenuation * spot_attenuation * light.color.rgb * cookie_tint;
- }
- 
-+#ifndef WEB_COMPAT
- @fragment
- fn fs_main(in: VertexOutput, @builtin(front_facing) is_front_face: bool) -> FragmentOutput {
-+#ifdef WEBGPU_PERSPECTIVE
-+    let screen_linear_uv = in.tex_coords_affine * in.position.w;
-+#else
-+    let screen_linear_uv = in.tex_coords_affine;
-+#endif
-+
-     let material_filter_scale = select(0.0, 1.0, uniforms.material_filtering != 0u);
-     material_uv0_ddx = dpdx(in.tex_coords) * material_filter_scale;
-     material_uv0_ddy = dpdy(in.tex_coords) * material_filter_scale;
-@@ -917,7 +940,7 @@ fn fs_main(in: VertexOutput, @builtin(front_facing) is_front_face: bool) -> Frag
-         vec4<f32>(1.0),
-         sample_atlas_srgb(
-             material.base_layer,
--            select(base_uv, in.tex_coords_affine, uniforms.affine_enabled > 0u),
-+            select(base_uv, screen_linear_uv, uniforms.affine_enabled > 0u),
-             in.tex_coords_1.x,
-             material.atlas_cells,
-             texture_uv_grad(material.base_transform),
-@@ -1548,3 +1571,4 @@ fn fs_main(in: VertexOutput, @builtin(front_facing) is_front_face: bool) -> Frag
-     output.view_normal = vec4<f32>(normalize(in.view_normal), reflectivity);
-     return output;
- }
-+#endif
-diff --git a/crates/plugins/draw/nightshade-wgpu-geometry/src/shaders/mesh_oit.wgsl b/crates/plugins/draw/nightshade-wgpu-geometry/src/shaders/mesh_oit.wgsl
-index a26b8bc..ab1f144 100644
---- a/crates/plugins/draw/nightshade-wgpu-geometry/src/shaders/mesh_oit.wgsl
-+++ b/crates/plugins/draw/nightshade-wgpu-geometry/src/shaders/mesh_oit.wgsl
-@@ -90,7 +90,11 @@ struct VertexOutput {
-     @location(5) instance_tint: vec4<f32>,
-     @location(6) vertex_color: vec4<f32>,
-     @location(7) world_tangent: vec4<f32>,
-+#ifdef WEBGPU_PERSPECTIVE
-+    @location(8) @interpolate(perspective) view_depth: f32,
-+#else
-     @location(8) @interpolate(linear) view_depth: f32,
-+#endif
-     @location(9) @interpolate(flat) flip_winding: u32,
-     @location(10) @interpolate(flat) world_scale_factor: f32,
-     @location(11) @interpolate(flat) entity_id: u32,
-@@ -280,10 +284,19 @@ fn vs_main(
-     out.flip_winding = object.flip_winding;
-     out.tex_coords = in.tex_coords;
-     out.tex_coords_1 = in.tex_coords_1;
-+#ifdef WEB_COMPAT
-+    out.instance_tint = instance_custom_data[object.transform_index] * materials[out.material_id].base_color;
-+#else
-     out.instance_tint = instance_custom_data[object.transform_index];
-+#endif
-     out.vertex_color = in.color;
-     out.entity_id = object.entity_id;
- 
-+    // Encode screen-linear values into perspective varyings. Fragment position.w
-+    // supplies the reciprocal interpolation denominator for exact reconstruction.
-+#ifdef WEBGPU_PERSPECTIVE
-+    out.view_depth = out.view_depth * out.position.w;
-+#endif
-     return out;
- }
- 
-@@ -412,8 +425,15 @@ fn fs_blend_opaque_prepass(in: VertexOutput, @builtin(front_facing) is_front_fac
-     }
- }
- 
-+#ifndef WEB_COMPAT
- @fragment
- fn fs_main(in: VertexOutput, @builtin(front_facing) is_front_face: bool) -> OITOutput {
-+#ifdef WEBGPU_PERSPECTIVE
-+    let screen_linear_depth = in.view_depth * in.position.w;
-+#else
-+    let screen_linear_depth = in.view_depth;
-+#endif
-+
-     let material_filter_scale = select(0.0, 1.0, uniforms.material_filtering != 0u);
-     material_uv0_ddx = dpdx(in.tex_coords) * material_filter_scale;
-     material_uv0_ddy = dpdy(in.tex_coords) * material_filter_scale;
-@@ -735,7 +755,7 @@ fn fs_main(in: VertexOutput, @builtin(front_facing) is_front_face: bool) -> OITO
-             Lo = Lo + light_contribution * sky_access;
-         }
- 
--        let cluster_index = get_cluster_index(in.position.xy, in.view_depth);
-+        let cluster_index = get_cluster_index(in.position.xy, screen_linear_depth);
-         let grid = light_grid[cluster_index];
-         let base_offset = cluster_index * MAX_LIGHTS_PER_CLUSTER;
- 
-@@ -899,7 +919,7 @@ fn fs_main(in: VertexOutput, @builtin(front_facing) is_front_face: bool) -> OITO
-     if transmission_factor > 0.0 {
-         alpha = 1.0;
-     }
--    let w = weight(in.view_depth, alpha);
-+    let w = weight(screen_linear_depth, alpha);
- 
-     var out: OITOutput;
-     final_color = clamp(select(vec3<f32>(0.0), final_color, final_color == final_color), vec3<f32>(0.0), vec3<f32>(65000.0));
-@@ -917,3 +937,4 @@ fn fs_main(in: VertexOutput, @builtin(front_facing) is_front_face: bool) -> OITO
- 
-     return out;
- }
-+#endif
-diff --git a/crates/plugins/draw/nightshade-wgpu-geometry/src/shaders/skinned_mesh.wgsl b/crates/plugins/draw/nightshade-wgpu-geometry/src/shaders/skinned_mesh.wgsl
-index 84b0586..e689131 100644
---- a/crates/plugins/draw/nightshade-wgpu-geometry/src/shaders/skinned_mesh.wgsl
-+++ b/crates/plugins/draw/nightshade-wgpu-geometry/src/shaders/skinned_mesh.wgsl
-@@ -92,7 +92,11 @@ struct VertexOutput {
-     @location(5) shadow_pos: vec4<f32>,
-     @location(6) instance_tint: vec4<f32>,
-     @location(7) vertex_color: vec4<f32>,
-+#ifdef WEBGPU_PERSPECTIVE
-+    @location(8) @interpolate(perspective) tex_coords_affine: vec2<f32>,
-+#else
-     @location(8) @interpolate(linear) tex_coords_affine: vec2<f32>,
-+#endif
-     @location(9) @interpolate(flat) world_scale_factor: f32,
-     @location(10) world_tangent: vec4<f32>,
-     @location(11) @interpolate(flat) entity_id: u32,
-@@ -371,7 +375,11 @@ fn vs_main(
-     let mat = materials[object.material_id];
-     out.tex_coords_affine = texture_uv(in.tex_coords, in.tex_coords_1, mat.base_transform, uniforms.time);
-     out.world_scale_factor = blended_scale;
-+#ifdef WEB_COMPAT
-+    out.instance_tint = instance_custom_data[instance_id] * materials[out.material_id].base_color;
-+#else
-     out.instance_tint = instance_custom_data[instance_id];
-+#endif
-     out.vertex_color = in.color;
- 
-     let shadow_offset_position = world_position.xyz + skinned_normal * uniforms.shadow_normal_bias;
-@@ -387,6 +395,14 @@ fn vs_main(
-     );
-     out.view_normal = normalize(view_mat3 * skinned_normal);
- 
-+    // Encode screen-linear values into perspective varyings. Fragment position.w
-+    // supplies the reciprocal interpolation denominator for exact reconstruction.
-+    // Compact materials do not consume affine UVs; keep their vertex output unchanged.
-+#ifdef WEBGPU_PERSPECTIVE
-+#ifndef WEB_COMPAT
-+    out.tex_coords_affine = out.tex_coords_affine * out.position.w;
-+#endif
-+#endif
-     return out;
- }
- 
-@@ -855,8 +871,15 @@ fn getLightIntensity(light: Light, point_to_light: vec3<f32>, world_pos: vec3<f3
-     return range_attenuation * spot_attenuation * light.color.rgb * cookie_tint;
- }
- 
-+#ifndef WEB_COMPAT
- @fragment
- fn fs_main(in: VertexOutput, @builtin(front_facing) is_front_face: bool) -> FragmentOutput {
-+#ifdef WEBGPU_PERSPECTIVE
-+    let screen_linear_uv = in.tex_coords_affine * in.position.w;
-+#else
-+    let screen_linear_uv = in.tex_coords_affine;
-+#endif
-+
-     let material_filter_scale = select(0.0, 1.0, uniforms.material_filtering != 0u);
-     material_uv0_ddx = dpdx(in.tex_coords) * material_filter_scale;
-     material_uv0_ddy = dpdy(in.tex_coords) * material_filter_scale;
-@@ -940,7 +963,7 @@ fn fs_main(in: VertexOutput, @builtin(front_facing) is_front_face: bool) -> Frag
-         vec4<f32>(1.0),
-         sample_atlas_srgb(
-             material.base_layer,
--            select(base_uv, in.tex_coords_affine, uniforms.affine_enabled > 0u),
-+            select(base_uv, screen_linear_uv, uniforms.affine_enabled > 0u),
-             in.tex_coords_1.x,
-             material.atlas_cells,
-             texture_uv_grad(material.base_transform),
-@@ -1571,3 +1594,4 @@ fn fs_main(in: VertexOutput, @builtin(front_facing) is_front_face: bool) -> Frag
-     output.view_normal = vec4<f32>(normalize(in.view_normal), reflectivity);
-     return output;
- }
-+#endif
-diff --git a/crates/plugins/draw/nightshade-wgpu-geometry/src/shaders/skinned_mesh_oit.wgsl b/crates/plugins/draw/nightshade-wgpu-geometry/src/shaders/skinned_mesh_oit.wgsl
-index 7a9b8b5..becd222 100644
---- a/crates/plugins/draw/nightshade-wgpu-geometry/src/shaders/skinned_mesh_oit.wgsl
-+++ b/crates/plugins/draw/nightshade-wgpu-geometry/src/shaders/skinned_mesh_oit.wgsl
-@@ -92,7 +92,11 @@ struct VertexOutput {
-     @location(5) instance_tint: vec4<f32>,
-     @location(6) vertex_color: vec4<f32>,
-     @location(7) world_tangent: vec4<f32>,
-+#ifdef WEBGPU_PERSPECTIVE
-+    @location(8) @interpolate(perspective) view_depth: f32,
-+#else
-     @location(8) @interpolate(linear) view_depth: f32,
-+#endif
-     @location(9) @interpolate(flat) world_scale_factor: f32,
-     @location(10) @interpolate(flat) entity_id: u32,
-     @location(11) prev_world_pos: vec3<f32>,
-@@ -318,12 +322,21 @@ fn vs_main(
-     out.world_scale_factor = blended_scale;
-     out.tex_coords = in.tex_coords;
-     out.tex_coords_1 = in.tex_coords_1;
-+#ifdef WEB_COMPAT
-+    out.instance_tint = instance_custom_data[instance_id] * materials[out.material_id].base_color;
-+#else
-     out.instance_tint = instance_custom_data[instance_id];
-+#endif
-     out.vertex_color = in.color;
-     out.view_depth = -view_position.z;
-     out.entity_id = object.entity_id;
-     out.flip_winding = object.flip_winding;
- 
-+    // Encode screen-linear values into perspective varyings. Fragment position.w
-+    // supplies the reciprocal interpolation denominator for exact reconstruction.
-+#ifdef WEBGPU_PERSPECTIVE
-+    out.view_depth = out.view_depth * out.position.w;
-+#endif
-     return out;
- }
- 
-@@ -452,8 +465,15 @@ fn fs_blend_opaque_prepass(in: VertexOutput, @builtin(front_facing) is_front_fac
-     }
- }
- 
-+#ifndef WEB_COMPAT
- @fragment
- fn fs_main(in: VertexOutput, @builtin(front_facing) is_front_face: bool) -> OITOutput {
-+#ifdef WEBGPU_PERSPECTIVE
-+    let screen_linear_depth = in.view_depth * in.position.w;
-+#else
-+    let screen_linear_depth = in.view_depth;
-+#endif
-+
-     let material_filter_scale = select(0.0, 1.0, uniforms.material_filtering != 0u);
-     material_uv0_ddx = dpdx(in.tex_coords) * material_filter_scale;
-     material_uv0_ddy = dpdy(in.tex_coords) * material_filter_scale;
-@@ -775,7 +795,7 @@ fn fs_main(in: VertexOutput, @builtin(front_facing) is_front_face: bool) -> OITO
-             Lo = Lo + light_contribution * sky_access;
-         }
- 
--        let cluster_index = get_cluster_index(in.position.xy, in.view_depth);
-+        let cluster_index = get_cluster_index(in.position.xy, screen_linear_depth);
-         let grid = light_grid[cluster_index];
-         let base_offset = cluster_index * MAX_LIGHTS_PER_CLUSTER;
- 
-@@ -939,7 +959,7 @@ fn fs_main(in: VertexOutput, @builtin(front_facing) is_front_face: bool) -> OITO
-     if transmission_factor > 0.0 {
-         alpha = 1.0;
-     }
--    let w = weight(in.view_depth, alpha);
-+    let w = weight(screen_linear_depth, alpha);
- 
-     var out: OITOutput;
-     final_color = clamp(select(vec3<f32>(0.0), final_color, final_color == final_color), vec3<f32>(0.0), vec3<f32>(65000.0));
-@@ -957,3 +977,4 @@ fn fs_main(in: VertexOutput, @builtin(front_facing) is_front_face: bool) -> OITO
- 
-     return out;
- }
-+#endif
 diff --git a/crates/plugins/draw/nightshade-wgpu-geometry/src/shaders/browser_material.wgsl b/crates/plugins/draw/nightshade-wgpu-geometry/src/shaders/browser_material.wgsl
 new file mode 100644
 --- /dev/null
@@ -4580,217 +6778,3 @@ new file mode 100644
 +    return out;
 +}
 +#endif
-diff --git a/crates/plugins/draw/nightshade-wgpu-geometry/src/systems/geometry/mesh/pass/constructor.rs b/crates/plugins/draw/nightshade-wgpu-geometry/src/systems/geometry/mesh/pass/constructor.rs
-index 8886868..0f23b71 100644
---- a/crates/plugins/draw/nightshade-wgpu-geometry/src/systems/geometry/mesh/pass/constructor.rs
-+++ b/crates/plugins/draw/nightshade-wgpu-geometry/src/systems/geometry/mesh/pass/constructor.rs
-@@ -55,23 +55,28 @@ impl MeshPass {
-         let material_bindless_max = bindless_config
-             .enabled
-             .then_some(bindless_config.max_textures);
--        let material_shader_defs: &[(&str, naga_oil::compose::ShaderDefValue)] =
--            if bindless_config.enabled {
--                &[("BINDLESS", naga_oil::compose::ShaderDefValue::Bool(true))]
--            } else {
--                &[]
--            };
-+        let compact = nightshade_wgpu::backend::stagger::use_compact_materials();
-+        if compact { nightshade_wgpu::backend::stagger::checkpoint("Using mobile material shaders"); }
-+        let mut material_shader_defs = Vec::new();
-+        if bindless_config.enabled { material_shader_defs.push(("BINDLESS", naga_oil::compose::ShaderDefValue::Bool(true))); }
-+        if compact { material_shader_defs.push(("WEB_COMPAT", naga_oil::compose::ShaderDefValue::Bool(true))); }
-+        if cfg!(target_arch = "wasm32") {
-+            material_shader_defs.push(("WEBGPU_PERSPECTIVE", naga_oil::compose::ShaderDefValue::Bool(true)));
-+        }
-+        let mut oit_shader_defs = material_shader_defs.clone();
-+        if compact { oit_shader_defs.push(("WEB_COMPAT_OIT", naga_oil::compose::ShaderDefValue::Bool(true))); }
-+
-         let shader = composer.compile_wgsl_with_defs(
-             device,
-             "mesh.wgsl",
--            include_str!("../../../../shaders/mesh.wgsl"),
--            material_shader_defs,
-+            &format!("{}\n{}", include_str!("../../../../shaders/mesh.wgsl"), include_str!("../../../../shaders/browser_material.wgsl")),
-+            &material_shader_defs,
-         );
-         let oit_shader = composer.compile_wgsl_with_defs(
-             device,
-             "mesh_oit.wgsl",
--            include_str!("../../../../shaders/mesh_oit.wgsl"),
--            material_shader_defs,
-+            &format!("{}\n{}", include_str!("../../../../shaders/mesh_oit.wgsl"), include_str!("../../../../shaders/browser_material.wgsl")),
-+            &oit_shader_defs,
-         );
-         let composite_shader = composer.compile_wgsl(
-             device,
-@@ -368,7 +373,7 @@ impl MeshPass {
-             &texture_bind_group_layout,
-             color_format,
-             depth_format,
--            material_shader_defs,
-+            &material_shader_defs,
-         );
-         let air_reads = air.reads();
- 
-diff --git a/crates/plugins/draw/nightshade-wgpu-geometry/src/systems/geometry/skinned_mesh/pass/constructor.rs b/crates/plugins/draw/nightshade-wgpu-geometry/src/systems/geometry/skinned_mesh/pass/constructor.rs
-index b1ccda5..e085038 100644
---- a/crates/plugins/draw/nightshade-wgpu-geometry/src/systems/geometry/skinned_mesh/pass/constructor.rs
-+++ b/crates/plugins/draw/nightshade-wgpu-geometry/src/systems/geometry/skinned_mesh/pass/constructor.rs
-@@ -44,12 +44,17 @@ impl SkinnedMeshPass {
-         let material_bindless_max = bindless_config
-             .enabled
-             .then_some(bindless_config.max_textures);
--        let material_shader_defs: &[(&str, naga_oil::compose::ShaderDefValue)] =
--            if bindless_config.enabled {
--                &[("BINDLESS", naga_oil::compose::ShaderDefValue::Bool(true))]
--            } else {
--                &[]
--            };
-+        let compact = nightshade_wgpu::backend::stagger::use_compact_materials();
-+        if compact { nightshade_wgpu::backend::stagger::checkpoint("Using mobile material shaders"); }
-+        let mut material_shader_defs = Vec::new();
-+        if bindless_config.enabled { material_shader_defs.push(("BINDLESS", naga_oil::compose::ShaderDefValue::Bool(true))); }
-+        if compact { material_shader_defs.push(("WEB_COMPAT", naga_oil::compose::ShaderDefValue::Bool(true))); }
-+        if cfg!(target_arch = "wasm32") {
-+            material_shader_defs.push(("WEBGPU_PERSPECTIVE", naga_oil::compose::ShaderDefValue::Bool(true)));
-+        }
-+        let mut oit_shader_defs = material_shader_defs.clone();
-+        if compact { oit_shader_defs.push(("WEB_COMPAT_OIT", naga_oil::compose::ShaderDefValue::Bool(true))); }
-+
-         let skinning_compute_shader = composer.compile_wgsl(
-             device,
-             "skinning_compute.wgsl",
-@@ -58,8 +63,8 @@ impl SkinnedMeshPass {
-         let skinned_mesh_shader = composer.compile_wgsl_with_defs(
-             device,
-             "skinned_mesh.wgsl",
--            include_str!("../../../../shaders/skinned_mesh.wgsl"),
--            material_shader_defs,
-+            &format!("{}\n{}", include_str!("../../../../shaders/skinned_mesh.wgsl"), include_str!("../../../../shaders/browser_material.wgsl")),
-+            &material_shader_defs,
-         );
- 
-         let bone_transforms_buffer = build::storage(
-@@ -559,8 +564,8 @@ impl SkinnedMeshPass {
-         let skinned_mesh_oit_shader = composer.compile_wgsl_with_defs(
-             device,
-             "skinned_mesh_oit.wgsl",
--            include_str!("../../../../shaders/skinned_mesh_oit.wgsl"),
--            material_shader_defs,
-+            &format!("{}\n{}", include_str!("../../../../shaders/skinned_mesh_oit.wgsl"), include_str!("../../../../shaders/browser_material.wgsl")),
-+            &oit_shader_defs,
-         );
- 
-         let oit_render_pipeline = build::Pipe::new(
-diff --git a/crates/plugins/draw/nightshade-wgpu-particles/src/systems/particles.rs b/crates/plugins/draw/nightshade-wgpu-particles/src/systems/particles.rs
-index 44a9323..8dc6913 100644
---- a/crates/plugins/draw/nightshade-wgpu-particles/src/systems/particles.rs
-+++ b/crates/plugins/draw/nightshade-wgpu-particles/src/systems/particles.rs
-@@ -12,6 +12,9 @@ use nightshade_wgpu_geometry::backend::OverlaySubPass;
- use std::collections::HashMap;
- use wgpu::util::DeviceExt;
- 
-+#[cfg(target_arch = "wasm32")]
-+const MAX_PARTICLES: u32 = 32_768;
-+#[cfg(not(target_arch = "wasm32"))]
- const MAX_PARTICLES: u32 = 1_000_000;
- const MAX_EMITTERS: u32 = 512;
- const WORKGROUP_SIZE: u32 = 256;
-@@ -116,6 +119,9 @@ struct CameraUniforms {
-     camera_up: [f32; 4],
- }
- 
-+#[cfg(target_arch = "wasm32")]
-+const PARTICLE_TEXTURE_SIZE: u32 = 128;
-+#[cfg(not(target_arch = "wasm32"))]
- const PARTICLE_TEXTURE_SIZE: u32 = 512;
- 
- fn layer_pixels(upload: &ParticleTextureUpload) -> Option<std::borrow::Cow<'_, [u8]>> {
-@@ -134,6 +140,9 @@ fn layer_pixels(upload: &ParticleTextureUpload) -> Option<std::borrow::Cow<'_, [
-     );
-     Some(std::borrow::Cow::Owned(scaled.into_raw()))
- }
-+#[cfg(target_arch = "wasm32")]
-+const MAX_PARTICLE_TEXTURES: u32 = 16;
-+#[cfg(not(target_arch = "wasm32"))]
- const MAX_PARTICLE_TEXTURES: u32 = 64;
- 
- pub struct ParticlePass {
-
-diff --git a/crates/plugins/describe/nightshade-paint/src/resources.rs b/crates/plugins/describe/nightshade-paint/src/resources.rs
-index 7c307c1..e326e49 100644
---- a/crates/plugins/describe/nightshade-paint/src/resources.rs
-+++ b/crates/plugins/describe/nightshade-paint/src/resources.rs
-@@ -1,4 +1,10 @@
-+#[cfg(target_arch = "wasm32")]
-+pub const TEXTURE_LAYER_SIZE: u32 = 256;
-+#[cfg(not(target_arch = "wasm32"))]
- pub const TEXTURE_LAYER_SIZE: u32 = 512;
-+#[cfg(target_arch = "wasm32")]
-+pub const TEXTURE_MAX_LAYERS: u32 = 32;
-+#[cfg(not(target_arch = "wasm32"))]
- pub const TEXTURE_MAX_LAYERS: u32 = 128;
- 
- pub struct ImageLayerUpload {
-
-diff --git a/apps/viewer/src/commands/gizmo.rs b/apps/viewer/src/commands/gizmo.rs
-index 580d41f..3354b6c 100644
---- a/apps/viewer/src/commands/gizmo.rs
-+++ b/apps/viewer/src/commands/gizmo.rs
-@@ -117,18 +117,27 @@ pub fn continue_drag(
-             }
-         }
-         GizmoMode::Rotate => {
--            let GizmoHandle::Axis(index) = drag.handle else {
--                return;
-+            let (normal, radians) = match drag.handle {
-+                GizmoHandle::Axis(index) => {
-+                    let normal = basis.axes[index];
-+                    (
-+                        normal,
-+                        signed_angle(drag.start_point - drag.origin, point - drag.origin, normal),
-+                    )
-+                }
-+                GizmoHandle::Center => {
-+                    let delta = point - drag.start_point;
-+                    if delta.norm() < 1.0e-6 {
-+                        return;
-+                    }
-+                    (
-+                        drag.normal.cross(&delta).normalize(),
-+                        delta.norm() / size.max(1.0e-4),
-+                    )
-+                }
-+                _ => return,
-             };
--            let from = drag.start_point - drag.origin;
--            let to = point - drag.origin;
--            let normal = basis.axes[index];
--            let angle = snapped(
--                signed_angle(from, to, normal).to_degrees(),
--                SNAP_ANGLE,
--                snap,
--            )
--            .to_radians();
-+            let angle = snapped(radians.to_degrees(), SNAP_ANGLE, snap).to_radians();
-             let world_step = nalgebra_glm::quat_angle_axis(angle, &normal);
-             for start in &drag.starts {
-                 let step = nalgebra_glm::quat_angle_axis(angle, &local_axis(&start.frame, normal));
-@@ -168,8 +177,15 @@ pub fn continue_drag(
-                     factors
-                 }
-                 GizmoHandle::Center => {
--                    let factor =
--                        snapped(grow_factor(&drag, point, reach), SNAP_SCALE, snap).max(1.0e-3);
-+                    let reference = if drag.normal.y.abs() < 0.95 {
-+                        Vec3::y()
-+                    } else {
-+                        Vec3::z()
-+                    };
-+                    let right = reference.cross(&drag.normal).normalize();
-+                    let up = drag.normal.cross(&right).normalize();
-+                    let step = (point - drag.start_point).dot(&(right + up)) / reach;
-+                    let factor = snapped(1.0 + step, SNAP_SCALE, snap).max(1.0e-3);
-                     [factor; 3]
-                 }
-             };

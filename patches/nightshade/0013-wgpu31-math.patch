@@ -1,0 +1,894 @@
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -85,8 +85,8 @@
+ ruzstd = "0.9.0"
+ mint = "0.5"
+ pollster = "0.4"
+-nalgebra = { version = "0.34.2", features = ["serde-serialize"] }
+-nalgebra-glm = { version = "0.20.0", features = ["convert-bytemuck"] }
++nalgebra = { version = "0.35.0", features = ["serde-serialize"] }
++nalgebra-glm = { version = "0.21.0", features = ["convert-bytemuck"] }
+ nightshade = { path = "crates/nightshade" }
+ nightshade-acoustics = { path = "crates/plugins/domain/nightshade-acoustics" }
+ nightshade-animation = { path = "crates/plugins/domain/nightshade-animation" }
+@@ -196,13 +196,13 @@
+ petgraph = { version = "0.8", features = ["serde-1"] }
+ rapier3d = { version = "0.30", features = ["debug-render", "serde-serialize"] }
+ rerecast = { version = "0.2", default-features = false, features = ["std"] }
+-glam = "0.30"
++glam = "0.34"
+ ash = "0.38"
+ ash-window = "0.13"
+ gpu-allocator = { version = "0.28", default-features = false, features = ["vulkan", "std"] }
+ meshopt = "0.4"
+ openxr = { version = "0.21", features = ["static", "loaded"] }
+-wgpu-hal = { version = "29", features = ["vulkan"] }
++wgpu-hal = { version = "31", features = ["vulkan"] }
+ raw-window-handle = "0.6.2"
+ thiserror = "2.0"
+ enum2schema = { version = "0.1.2", features = ["nalgebra-glm"] }
+@@ -213,11 +213,11 @@
+ fastrand = "2"
+ fnv = "1"
+ web-time = "1.1.0"
+-wgpu = { version = "29", default-features = false }
++wgpu = { version = "31", default-features = false }
+ android-activity = { version = "0.6", features = ["native-activity"] }
+ tracing-android = "0.2"
+ winit = { version = "0.30.13", features = ["serde"] }
+-naga_oil = { version = "0.22", default-features = false }
++naga_oil = { path = "../naga-oil-31", default-features = false }
+ 
+ steamworks = "0.13"
+ steamworks-sys = "0.13"
+--- a/crates/plugins/compose/nightshade-openxr/src/gpu.rs
++++ b/crates/plugins/compose/nightshade-openxr/src/gpu.rs
+@@ -245,6 +245,7 @@
+         adapter.create_device_from_hal(
+             hal_device,
+             &nightshade_wgpu::wgpu::DeviceDescriptor {
++            default_queue: Default::default(),
+                 label: Some("nightshade OpenXR device"),
+                 required_features,
+                 required_limits,
+--- a/crates/plugins/compose/nightshade-openxr/src/resources/session.rs
++++ b/crates/plugins/compose/nightshade-openxr/src/resources/session.rs
+@@ -314,6 +314,7 @@
+         let ui = self.ui.as_ref()?;
+         let texture = ui.images.get(ui.acquired? as usize)?;
+         let view = texture.create_view(&nightshade_wgpu::wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+             label: Some("OpenXR UI"),
+             format: Some(SWAPCHAIN_FORMAT),
+             dimension: Some(nightshade_wgpu::wgpu::TextureViewDimension::D2),
+@@ -345,6 +346,7 @@
+     )> {
+         let texture = self.images.get(self.acquired? as usize)?;
+         let view = texture.create_view(&nightshade_wgpu::wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+             label: Some("OpenXR eye"),
+             format: Some(SWAPCHAIN_FORMAT),
+             dimension: Some(nightshade_wgpu::wgpu::TextureViewDimension::D2),
+@@ -680,6 +682,7 @@
+         device.create_texture_from_hal::<wgpu_hal::vulkan::Api>(
+             hal_texture,
+             &nightshade_wgpu::wgpu::TextureDescriptor {
++            texture_binding_view_dimension: None,
+                 label: Some(label),
+                 size,
+                 mip_level_count: 1,
+--- a/crates/plugins/compose/nightshade-wgpu/src/renderer/rendergraph/resources.rs
++++ b/crates/plugins/compose/nightshade-wgpu/src/renderer/rendergraph/resources.rs
+@@ -50,6 +50,7 @@
+ impl RenderGraphTextureDescriptor {
+     pub fn to_wgpu_descriptor<'a>(&self, label: Option<&'a str>) -> TextureDescriptor<'a> {
+         TextureDescriptor {
++            texture_binding_view_dimension: None,
+             label,
+             size: Extent3d {
+                 width: self.width,
+--- a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/brdf_lut.rs
++++ b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/brdf_lut.rs
+@@ -8,6 +8,7 @@
+     queue: &wgpu::Queue,
+ ) -> (wgpu::Texture, wgpu::TextureView) {
+     let texture = device.create_texture(&wgpu::TextureDescriptor {
++            texture_binding_view_dimension: None,
+         label: Some("BRDF LUT Texture"),
+         size: crate::renderer::texture_extent::texture_extent(device, LUT_SIZE, LUT_SIZE, 1),
+         mip_level_count: 1,
+--- a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/build.rs
++++ b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/build.rs
+@@ -250,6 +250,7 @@
+     samples: u32,
+ ) -> wgpu::Texture {
+     device.create_texture(&wgpu::TextureDescriptor {
++            texture_binding_view_dimension: None,
+         label: Some(label),
+         size: crate::renderer::texture_extent::texture_extent(device, size[0], size[1], size[2]),
+         mip_level_count: mips,
+@@ -477,6 +478,7 @@
+ 
+     pub fn make(self) -> wgpu::RenderPipeline {
+         let targets = self.targets.clone();
++        let buffers:Vec<_>=self.buffers.iter().cloned().map(Some).collect();
+         self.device
+             .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                 label: Some(self.label),
+@@ -484,7 +486,7 @@
+                 vertex: wgpu::VertexState {
+                     module: self.shader,
+                     entry_point: Some(self.vertex),
+-                    buffers: self.buffers,
++                    buffers: &buffers,
+                     compilation_options: Default::default(),
+                 },
+                 fragment: self.shades.then(|| wgpu::FragmentState {
+--- a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/external_output.rs
++++ b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/external_output.rs
+@@ -15,6 +15,7 @@
+             return Err("output dimensions exceed device limits or are zero".into());
+         }
+         let texture = self.device.create_texture(&wgpu::TextureDescriptor {
++            texture_binding_view_dimension: None,
+             label: Some("Nightshade external output"),
+             size: wgpu::Extent3d {
+                 width,
+--- a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/frame.rs
++++ b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/frame.rs
+@@ -211,7 +211,7 @@
+     }
+ 
+     if let Some(surface_texture) = surface_texture {
+-        surface_texture.present();
++        renderer.queue.present(surface_texture);
+     }
+ 
+     Ok(())
+@@ -309,6 +309,7 @@
+     let view = redirected
+         .texture
+         .create_view(&wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+             format: Some(renderer.surface_format),
+             ..Default::default()
+         });
+--- a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/glyph_atlas.rs
++++ b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/glyph_atlas.rs
+@@ -125,6 +125,7 @@
+ 
+ fn create_atlas_texture(device: &wgpu::Device, size: u32) -> (wgpu::Texture, wgpu::TextureView) {
+     let texture = device.create_texture(&wgpu::TextureDescriptor {
++            texture_binding_view_dimension: None,
+         label: Some("Glyph Atlas"),
+         size: crate::renderer::texture_extent::texture_extent(device, size, size, 1),
+         mip_level_count: 1,
+--- a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/initialization.rs
++++ b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/initialization.rs
+@@ -145,6 +145,7 @@
+ 
+         let adapter = instance
+             .request_adapter(&wgpu::RequestAdapterOptions {
++            apply_limit_buckets: false,
+                 power_preference: wgpu::PowerPreference::default(),
+                 compatible_surface: Some(&surface),
+                 force_fallback_adapter: false,
+@@ -180,6 +181,7 @@
+ 
+         let (device, queue) = adapter
+             .request_device(&wgpu::DeviceDescriptor {
++            default_queue: Default::default(),
+                 label: Some("WGPU Device"),
+                 memory_hints: wgpu::MemoryHints::default(),
+                 required_features,
+@@ -194,7 +196,7 @@
+             .formats
+             .iter()
+             .copied()
+-            .find(|f| !f.is_srgb())
++            .find(|f| !f.has_srgb_suffix())
+             .unwrap_or(surface_capabilities.formats[0]);
+ 
+         let mut renderer = Self::new_with_device(
+@@ -257,6 +259,7 @@
+         crate::renderer::wgpu::stagger::checkpoint("Requesting the Nightshade GPU adapter");
+         let adapter = instance
+             .request_adapter(&wgpu::RequestAdapterOptions {
++            apply_limit_buckets: false,
+                 compatible_surface: None,
+                 ..Default::default()
+             })
+@@ -266,6 +269,7 @@
+         crate::renderer::wgpu::stagger::checkpoint("Requesting the Nightshade GPU device");
+         let (device, queue) = adapter
+             .request_device(&wgpu::DeviceDescriptor {
++            default_queue: Default::default(),
+                 required_features: config.required_features,
+                 required_limits: config.required_limits,
+                 ..Default::default()
+@@ -325,6 +329,7 @@
+             .as_ref()
+             .map(|surface| surface.get_capabilities(adapter))
+             .unwrap_or(wgpu::SurfaceCapabilities {
++            format_capabilities: Default::default(),
+                 formats: vec![surface_format],
+                 present_modes: vec![wgpu::PresentMode::Fifo],
+                 alpha_modes: vec![wgpu::CompositeAlphaMode::Opaque],
+@@ -364,6 +369,7 @@
+         }
+ 
+         let surface_config = wgpu::SurfaceConfiguration {
++            color_space: Default::default(),
+             usage: surface_usage,
+             format: surface_format,
+             width: initial_width,
+@@ -480,6 +486,7 @@
+                 .format(wgpu::TextureFormat::Depth32Float)
+                 .external();
+         let spotlight_shadow_atlas_texture = device.create_texture(&wgpu::TextureDescriptor {
++            texture_binding_view_dimension: None,
+             label: Some("Spotlight Shadow Atlas"),
+             size: crate::renderer::texture_extent::texture_extent(
+                 &device,
+--- a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/material_texture_arrays.rs
++++ b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/material_texture_arrays.rs
+@@ -156,6 +156,7 @@
+         };
+ 
+         let srgb_texture = device.create_texture(&wgpu::TextureDescriptor {
++            texture_binding_view_dimension: None,
+             label: Some("Material Texture Array (sRGB)"),
+             size: extent,
+             mip_level_count,
+@@ -168,6 +169,7 @@
+             view_formats: &[],
+         });
+         let linear_texture = device.create_texture(&wgpu::TextureDescriptor {
++            texture_binding_view_dimension: None,
+             label: Some("Material Texture Array (Linear)"),
+             size: extent,
+             mip_level_count,
+@@ -181,10 +183,12 @@
+         });
+ 
+         let srgb_view = srgb_texture.create_view(&wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+             dimension: Some(wgpu::TextureViewDimension::D2Array),
+             ..Default::default()
+         });
+         let linear_view = linear_texture.create_view(&wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+             dimension: Some(wgpu::TextureViewDimension::D2Array),
+             ..Default::default()
+         });
+--- a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/mip_generator.rs
++++ b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/mip_generator.rs
+@@ -123,6 +123,7 @@
+ 
+         for mip in 1..mip_count {
+             let src_view = texture.create_view(&wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+                 label: Some("Mip Generator Source View"),
+                 format: Some(texture.format()),
+                 dimension: Some(wgpu::TextureViewDimension::D2Array),
+@@ -134,6 +135,7 @@
+                 usage: None,
+             });
+             let dst_view = texture.create_view(&wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+                 label: Some("Mip Generator Destination View"),
+                 format: Some(texture.format()),
+                 dimension: Some(wgpu::TextureViewDimension::D2),
+@@ -159,7 +161,7 @@
+             });
+             params_buffer
+                 .slice(..)
+-                .get_mapped_range_mut()
++                .get_mapped_range_mut().expect("new mip parameters buffer is mapped")
+                 .copy_from_slice(bytemuck::bytes_of(&params));
+             params_buffer.unmap();
+ 
+--- a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/passes/postprocess/bloom.rs
++++ b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/passes/postprocess/bloom.rs
+@@ -169,6 +169,7 @@
+ 
+         for mip_level in 0..MIP_CHAIN_LENGTH {
+             let texture = device.create_texture(&wgpu::TextureDescriptor {
++            texture_binding_view_dimension: None,
+                 label: Some(&format!("Bloom Mip {}", mip_level)),
+                 size: crate::renderer::texture_extent::texture_extent(
+                     device,
+@@ -256,6 +257,7 @@
+ 
+         for mip_level in 0..MIP_CHAIN_LENGTH {
+             let texture = device.create_texture(&wgpu::TextureDescriptor {
++            texture_binding_view_dimension: None,
+                 label: Some(&format!("Bloom Mip {}", mip_level)),
+                 size: crate::renderer::texture_extent::texture_extent(
+                     device,
+--- a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/passes/postprocess/pass.rs
++++ b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/passes/postprocess/pass.rs
+@@ -113,6 +113,7 @@
+             device, composer, ..
+         } = build;
+         let color_lut_texture = device.create_texture(&wgpu::TextureDescriptor {
++            texture_binding_view_dimension: None,
+             label: Some("Color Grading LUT"),
+             size: crate::renderer::texture_extent::texture_extent(
+                 device,
+@@ -312,7 +313,7 @@
+             color_lut_view,
+             color_lut_sampler,
+             pending_color_lut: Some(identity_color_lut_data()),
+-            output_encodes_srgb: surface_format.is_srgb(),
++            output_encodes_srgb: surface_format.has_srgb_suffix(),
+         }
+     }
+ 
+--- a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/passes/postprocess/taa.rs
++++ b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/passes/postprocess/taa.rs
+@@ -160,6 +160,7 @@
+         let mut views = Vec::new();
+         for _ in 0..2 {
+             let texture = device.create_texture(&wgpu::TextureDescriptor {
++            texture_binding_view_dimension: None,
+                 label: Some("TAA History Texture"),
+                 size: crate::renderer::texture_extent::texture_extent(
+                     device,
+--- a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/picking.rs
++++ b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/picking.rs
+@@ -26,7 +26,10 @@
+     }
+ 
+     let buffer_slice = renderer.depth_pick.staging_buffer.slice(..);
+-    let data = buffer_slice.get_mapped_range();
++    let data = match buffer_slice.get_mapped_range() {Ok(data)=>data,Err(_)=>{
++        renderer.depth_pick.staging_buffer.unmap();renderer.depth_pick.pending=false;
++        renderer.depth_pick.map_complete.store(false,std::sync::atomic::Ordering::Relaxed);return None;
++    }};
+     let mut depth_values = Vec::new();
+     let mut entity_id_values = Vec::new();
+     for chunk in data.as_chunks::<8>().0 {
+--- a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/placeholder.rs
++++ b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/placeholder.rs
+@@ -13,6 +13,7 @@
+         depth_or_array_layers: layers,
+     };
+     let texture = device.create_texture(&wgpu::TextureDescriptor {
++            texture_binding_view_dimension: None,
+         label: Some(label),
+         size,
+         mip_level_count: 1,
+--- a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/presentation.rs
++++ b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/presentation.rs
+@@ -54,6 +54,7 @@
+     let surface_texture_view = surface_texture
+         .texture
+         .create_view(&wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+             label: wgpu::Label::default(),
+             aspect: wgpu::TextureAspect::default(),
+             format: Some(renderer.surface_format),
+@@ -145,7 +146,11 @@
+         return;
+     }
+     let buffer_slice = renderer.screenshot.staging_buffer.slice(..);
+-    let data = buffer_slice.get_mapped_range();
++    let data = match buffer_slice.get_mapped_range() {Ok(data)=>data,Err(error)=>{
++        tracing::warn!("Screenshot mapped range unavailable: {error}");
++        renderer.screenshot.staging_buffer.unmap();renderer.screenshot.pending=false;
++        renderer.screenshot.map_complete.store(false,std::sync::atomic::Ordering::Relaxed);return;
++    }};
+ 
+     let width = renderer.screenshot.width;
+     let height = renderer.screenshot.height;
+--- a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/shader_compose.rs
++++ b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/shader_compose.rs
+@@ -18,6 +18,7 @@
+     pub fn new() -> Self {
+         let composer = Composer::default().with_capabilities(
+             wgpu::naga::valid::Capabilities::default()
++                | wgpu::naga::valid::Capabilities::LINEAR_INTERPOLATION
+                 | wgpu::naga::valid::Capabilities::TEXTURE_AND_SAMPLER_BINDING_ARRAY
+                 | wgpu::naga::valid::Capabilities::TEXTURE_AND_SAMPLER_BINDING_ARRAY_NON_UNIFORM_INDEXING
+                 | wgpu::naga::valid::Capabilities::SHADER_INT64
+--- a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/texture_array_pool.rs
++++ b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/texture_array_pool.rs
+@@ -12,6 +12,7 @@
+     max_layers: u32,
+ ) -> TextureArrayPool {
+     let texture = device.create_texture(&wgpu::TextureDescriptor {
++            texture_binding_view_dimension: None,
+         label: Some("Texture Array Pool"),
+         size: crate::renderer::texture_extent::texture_extent(
+             device, layer_size, layer_size, max_layers,
+@@ -25,6 +26,7 @@
+     });
+ 
+     let view = texture.create_view(&wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+         label: Some("Texture Array Pool View"),
+         format: Some(wgpu::TextureFormat::Rgba8Unorm),
+         dimension: Some(wgpu::TextureViewDimension::D2Array),
+--- a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/texture_cache.rs
++++ b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/texture_cache.rs
+@@ -124,6 +124,7 @@
+     }
+ 
+     let texture = device.create_texture(&wgpu::TextureDescriptor {
++            texture_binding_view_dimension: None,
+         label: Some(&name),
+         size,
+         mip_level_count,
+@@ -290,6 +291,7 @@
+         let texture = device.create_texture_with_data(
+             queue,
+             &wgpu::TextureDescriptor {
++            texture_binding_view_dimension: None,
+                 label: Some(name),
+                 size,
+                 mip_level_count: 1,
+--- a/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/timing.rs
++++ b/crates/plugins/compose/nightshade-wgpu/src/renderer/wgpu/timing.rs
+@@ -115,7 +115,7 @@
+                     return;
+                 }
+                 {
+-                    let view = queries.readback.slice(..).get_mapped_range();
++                    let view = match queries.readback.slice(..).get_mapped_range() {Ok(view)=>view,Err(_)=>{queries.readback.unmap();queries.stage=Stage::Idle;return;}};
+                     let stamps: &[u64] = bytemuck::cast_slice(&view);
+                     let span = stamps[1].saturating_sub(stamps[0]);
+                     self.milliseconds = span as f32 * queries.period * 1e-6;
+--- a/crates/plugins/draw/nightshade-wgpu-geometry/src/systems/geometry/mesh/pass/constructor.rs
++++ b/crates/plugins/draw/nightshade-wgpu-geometry/src/systems/geometry/mesh/pass/constructor.rs
+@@ -200,6 +200,7 @@
+         );
+ 
+         let oit_accum_texture = device.create_texture(&wgpu::TextureDescriptor {
++            texture_binding_view_dimension: None,
+             label: Some("OIT Accumulation Texture"),
+             size: nightshade_wgpu::backend::texture_extent(device, window_size.0, window_size.1, 1),
+             mip_level_count: 1,
+@@ -211,6 +212,7 @@
+         });
+ 
+         let oit_reveal_texture = device.create_texture(&wgpu::TextureDescriptor {
++            texture_binding_view_dimension: None,
+             label: Some("OIT Reveal Texture"),
+             size: nightshade_wgpu::backend::texture_extent(device, window_size.0, window_size.1, 1),
+             mip_level_count: 1,
+@@ -277,6 +279,7 @@
+         });
+ 
+         let overlay_depth_texture = device.create_texture(&wgpu::TextureDescriptor {
++            texture_binding_view_dimension: None,
+             label: Some("Overlay Depth Texture"),
+             size: nightshade_wgpu::backend::texture_extent(device, window_size.0, window_size.1, 1),
+             mip_level_count: 1,
+@@ -356,6 +359,7 @@
+             &nightshade_wgpu::backend::placeholder::TRANSPARENT_RGBA16,
+         );
+         let dummy_cubemap_view = dummy_cubemap.create_view(&wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+             dimension: Some(wgpu::TextureViewDimension::Cube),
+             ..Default::default()
+         });
+@@ -1190,6 +1194,7 @@
+         let mut mip_views = Vec::with_capacity(mip_count as usize);
+         for level in 0..mip_count {
+             mip_views.push(texture.create_view(&wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+                 label: Some("Mesh Transmission Mip View"),
+                 base_mip_level: level,
+                 mip_level_count: Some(1),
+--- a/crates/plugins/draw/nightshade-wgpu-geometry/src/systems/geometry/skinned_mesh/pass/constructor.rs
++++ b/crates/plugins/draw/nightshade-wgpu-geometry/src/systems/geometry/skinned_mesh/pass/constructor.rs
+@@ -339,6 +339,7 @@
+             "Skinned Mesh Dummy Depth Texture",
+         );
+         let dummy_depth_view = dummy_depth_texture.create_view(&wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+             label: Some("Skinned Mesh Dummy Depth View"),
+             ..Default::default()
+         });
+@@ -363,6 +364,7 @@
+             &nightshade_wgpu::backend::placeholder::TRANSPARENT_RGBA8,
+         );
+         let dummy_ibl_cube_view = dummy_ibl_cube.create_view(&wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+             dimension: Some(wgpu::TextureViewDimension::Cube),
+             ..Default::default()
+         });
+@@ -432,6 +434,7 @@
+             wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+         );
+         let dummy_white_view = dummy_white_texture.create_view(&wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+             label: Some("Skinned Mesh Dummy White View"),
+             ..Default::default()
+         });
+@@ -445,6 +448,7 @@
+             wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+         );
+         let dummy_cube_view = dummy_cube_texture.create_view(&wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+             label: Some("Skinned Mesh Dummy Cube View"),
+             dimension: Some(wgpu::TextureViewDimension::Cube),
+             ..Default::default()
+--- a/crates/plugins/draw/nightshade-wgpu-particles/src/systems/particles.rs
++++ b/crates/plugins/draw/nightshade-wgpu-particles/src/systems/particles.rs
+@@ -319,6 +319,7 @@
+         );
+ 
+         let texture_array = device.create_texture(&wgpu::TextureDescriptor {
++            texture_binding_view_dimension: None,
+             label: Some("Particle Texture Array"),
+             size: nightshade_wgpu::backend::texture_extent(
+                 device,
+--- a/crates/plugins/draw/nightshade-wgpu-screenspace/src/systems/ssao.rs
++++ b/crates/plugins/draw/nightshade-wgpu-screenspace/src/systems/ssao.rs
+@@ -69,6 +69,7 @@
+         });
+ 
+         let noise_texture = device.create_texture(&wgpu::TextureDescriptor {
++            texture_binding_view_dimension: None,
+             label: Some("SSAO Noise Texture"),
+             size: nightshade_wgpu::backend::texture_extent(device, NOISE_SIZE, NOISE_SIZE, 1),
+             mip_level_count: 1,
+--- a/crates/plugins/draw/nightshade-wgpu-screenspace/src/systems/ssgi.rs
++++ b/crates/plugins/draw/nightshade-wgpu-screenspace/src/systems/ssgi.rs
+@@ -68,6 +68,7 @@
+         });
+ 
+         let noise_texture = device.create_texture(&wgpu::TextureDescriptor {
++            texture_binding_view_dimension: None,
+             label: Some("SSGI Noise Texture"),
+             size: nightshade_wgpu::backend::texture_extent(device, NOISE_SIZE, NOISE_SIZE, 1),
+             mip_level_count: 1,
+--- a/crates/plugins/draw/nightshade-wgpu-sdf/src/systems/cache.rs
++++ b/crates/plugins/draw/nightshade-wgpu-sdf/src/systems/cache.rs
+@@ -229,6 +229,7 @@
+ 
+         let atlas = device
+             .create_texture(&wgpu::TextureDescriptor {
++            texture_binding_view_dimension: None,
+                 label: Some("Sdf Brick Atlas"),
+                 size: wgpu::Extent3d {
+                     width: ATLAS_TEXELS,
+@@ -248,6 +249,7 @@
+         let cast_size = (caps::CASCADE_ATLAS_SIZE / SHADOW_SHRINK).max(1);
+         let cast = device
+             .create_texture(&wgpu::TextureDescriptor {
++            texture_binding_view_dimension: None,
+                 label: Some("Sdf Shadow Cast"),
+                 size: wgpu::Extent3d {
+                     width: cast_size,
+--- a/crates/plugins/draw/nightshade-wgpu-sdf/src/systems/sdf.rs
++++ b/crates/plugins/draw/nightshade-wgpu-sdf/src/systems/sdf.rs
+@@ -372,6 +372,7 @@
+             &placeholder::TRANSPARENT_RGBA16,
+         )
+         .create_view(&wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+             dimension: Some(wgpu::TextureViewDimension::Cube),
+             ..Default::default()
+         });
+--- a/crates/plugins/draw/nightshade-wgpu-shading/src/shaders/material_sampling.wgsl
++++ b/crates/plugins/draw/nightshade-wgpu-shading/src/shaders/material_sampling.wgsl
+@@ -1,4 +1,8 @@
+ #define_import_path nightshade_wgpu::material_sampling
++
++#ifdef BINDLESS
++enable wgpu_binding_array;
++#endif
+ 
+ const NO_LAYER: u32 = 0xFFFFFFFFu;
+ 
+--- a/crates/plugins/draw/nightshade-wgpu-shading/src/systems/fog.rs
++++ b/crates/plugins/draw/nightshade-wgpu-shading/src/systems/fog.rs
+@@ -59,6 +59,7 @@
+ fn create_grid(device: &wgpu::Device, label: &str) -> wgpu::TextureView {
+     device
+         .create_texture(&wgpu::TextureDescriptor {
++            texture_binding_view_dimension: None,
+             label: Some(label),
+             size: nightshade_wgpu::backend::texture_extent(device, FOG_X, FOG_Y, FOG_Z),
+             mip_level_count: 1,
+--- a/crates/plugins/draw/nightshade-wgpu-shading/src/systems/hiz.rs
++++ b/crates/plugins/draw/nightshade-wgpu-shading/src/systems/hiz.rs
+@@ -221,6 +221,7 @@
+         );
+ 
+         self.hiz_full_view = Some(hiz_texture.create_view(&wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+             label: Some("Hi-Z Full View"),
+             format: Some(wgpu::TextureFormat::R32Float),
+             dimension: Some(wgpu::TextureViewDimension::D2),
+@@ -237,6 +238,7 @@
+ 
+         for mip in 0..self.mip_count {
+             let view = hiz_texture.create_view(&wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+                 label: Some(&format!("Hi-Z Mip {} View", mip)),
+                 format: Some(wgpu::TextureFormat::R32Float),
+                 dimension: Some(wgpu::TextureViewDimension::D2),
+@@ -250,6 +252,7 @@
+             self.mip_views.push(view);
+ 
+             let storage_view = hiz_texture.create_view(&wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+                 label: Some(&format!("Hi-Z Mip {} Storage View", mip)),
+                 format: Some(wgpu::TextureFormat::R32Float),
+                 dimension: Some(wgpu::TextureViewDimension::D2),
+@@ -286,7 +289,7 @@
+             });
+             params_buffer
+                 .slice(..)
+-                .get_mapped_range_mut()
++                .get_mapped_range_mut().expect("new Hi-Z parameters buffer is mapped")
+                 .copy_from_slice(bytemuck::bytes_of(&params));
+             params_buffer.unmap();
+ 
+@@ -310,7 +313,7 @@
+         });
+         self.spd_params_buffer
+             .slice(..)
+-            .get_mapped_range_mut()
++            .get_mapped_range_mut().expect("new Hi-Z parameters buffer is mapped")
+             .copy_from_slice(bytemuck::bytes_of(&spd_params));
+         self.spd_params_buffer.unmap();
+     }
+--- a/crates/plugins/draw/nightshade-wgpu-shading/src/systems/ltc.rs
++++ b/crates/plugins/draw/nightshade-wgpu-shading/src/systems/ltc.rs
+@@ -36,6 +36,7 @@
+     data: &[u8],
+ ) -> wgpu::Texture {
+     let texture = device.create_texture(&wgpu::TextureDescriptor {
++            texture_binding_view_dimension: None,
+         label: Some(label),
+         size: nightshade_wgpu::backend::texture_extent(device, LTC_LUT_SIZE, LTC_LUT_SIZE, 1),
+         mip_level_count: 1,
+--- a/crates/plugins/draw/nightshade-wgpu-shading/src/systems/shadow_inputs.rs
++++ b/crates/plugins/draw/nightshade-wgpu-shading/src/systems/shadow_inputs.rs
+@@ -62,6 +62,7 @@
+         &nightshade_wgpu::backend::placeholder::FAR_R32,
+     );
+     texture.create_view(&wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+         dimension: Some(wgpu::TextureViewDimension::CubeArray),
+         ..Default::default()
+     })
+--- a/crates/plugins/draw/nightshade-wgpu-shadow/src/systems/shadow_depth/pass.rs
++++ b/crates/plugins/draw/nightshade-wgpu-shadow/src/systems/shadow_depth/pass.rs
+@@ -649,6 +649,7 @@
+         let point_light_layers = super::types::point_shadow_layers(device);
+         let point_light_shadow_count = super::types::point_shadow_slots(device);
+         let point_light_cubemap = device.create_texture(&wgpu::TextureDescriptor {
++            texture_binding_view_dimension: None,
+             label: Some("Point Light Shadow Cubemap Array"),
+             size: nightshade_wgpu::backend::texture_extent(
+                 device,
+@@ -666,6 +667,7 @@
+ 
+         let point_light_cubemap_view =
+             point_light_cubemap.create_view(&wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+                 label: Some("Point Light Shadow Cubemap Array View"),
+                 format: Some(point_shadow_format),
+                 dimension: Some(wgpu::TextureViewDimension::CubeArray),
+@@ -682,6 +684,7 @@
+             for face_index in 0..POINT_SHADOW_NUM_FACES {
+                 let layer = (light_index * POINT_SHADOW_NUM_FACES + face_index) as u32;
+                 let view = point_light_cubemap.create_view(&wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+                     label: Some(&format!(
+                         "Point Light {} Face {} View",
+                         light_index, face_index
+@@ -700,6 +703,7 @@
+         }
+ 
+         let point_light_depth_texture = device.create_texture(&wgpu::TextureDescriptor {
++            texture_binding_view_dimension: None,
+             label: Some("Point Light Shadow Depth Texture"),
+             size: nightshade_wgpu::backend::texture_extent(
+                 device,
+--- a/crates/plugins/draw/nightshade-wgpu-sky/src/systems/envmap_filter.rs
++++ b/crates/plugins/draw/nightshade-wgpu-sky/src/systems/envmap_filter.rs
+@@ -193,6 +193,7 @@
+     let output_usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING;
+ 
+     let irradiance_texture = device.create_texture(&wgpu::TextureDescriptor {
++            texture_binding_view_dimension: None,
+         label: Some("Irradiance Cubemap"),
+         size: nightshade_wgpu::backend::texture_extent(device, IRRADIANCE_SIZE, IRRADIANCE_SIZE, 6),
+         mip_level_count: 1,
+@@ -204,6 +205,7 @@
+     });
+ 
+     let prefiltered_texture = device.create_texture(&wgpu::TextureDescriptor {
++            texture_binding_view_dimension: None,
+         label: Some("Prefiltered Cubemap"),
+         size: nightshade_wgpu::backend::texture_extent(
+             device,
+@@ -292,6 +294,7 @@
+     );
+ 
+     let irradiance_storage_view = irradiance_texture.create_view(&wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+         dimension: Some(wgpu::TextureViewDimension::D2Array),
+         ..Default::default()
+     });
+@@ -374,6 +377,7 @@
+         let roughness = mip_level as f32 / (PREFILTERED_MIP_LEVELS - 1) as f32;
+ 
+         let prefiltered_mip_view = prefiltered_texture.create_view(&wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+             dimension: Some(wgpu::TextureViewDimension::D2Array),
+             base_mip_level: mip_level,
+             mip_level_count: Some(1),
+@@ -429,11 +433,13 @@
+     }
+ 
+     let irradiance_view = irradiance_texture.create_view(&wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+         dimension: Some(wgpu::TextureViewDimension::Cube),
+         ..Default::default()
+     });
+ 
+     let prefiltered_view = prefiltered_texture.create_view(&wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+         dimension: Some(wgpu::TextureViewDimension::Cube),
+         ..Default::default()
+     });
+--- a/crates/plugins/draw/nightshade-wgpu-sky/src/systems/hdr.rs
++++ b/crates/plugins/draw/nightshade-wgpu-sky/src/systems/hdr.rs
+@@ -86,6 +86,7 @@
+     let cubemap_usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING;
+ 
+     let cubemap = device.create_texture(&wgpu::TextureDescriptor {
++            texture_binding_view_dimension: None,
+         label: Some("Sky Cubemap Texture"),
+         size: nightshade_wgpu::backend::texture_extent(device, CUBEMAP_SIZE, CUBEMAP_SIZE, 6),
+         mip_level_count,
+@@ -100,6 +101,7 @@
+     generate_cubemap_mipmaps(build, queue, &cubemap);
+ 
+     let cubemap_view = cubemap.create_view(&wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+         dimension: Some(wgpu::TextureViewDimension::Cube),
+         ..Default::default()
+     });
+@@ -124,6 +126,7 @@
+     } = build;
+     let equirect_view = equirect_texture.create_view(&wgpu::TextureViewDescriptor::default());
+     let cubemap_storage_view = cubemap.create_view(&wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+         dimension: Some(wgpu::TextureViewDimension::D2Array),
+         base_mip_level: 0,
+         mip_level_count: Some(1),
+@@ -286,6 +289,7 @@
+         let dst_size = CUBEMAP_SIZE >> mip_level;
+ 
+         let src_view = cubemap.create_view(&wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+             dimension: Some(wgpu::TextureViewDimension::D2Array),
+             base_mip_level: src_mip_level,
+             mip_level_count: Some(1),
+@@ -293,6 +297,7 @@
+         });
+ 
+         let dst_view = cubemap.create_view(&wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+             dimension: Some(wgpu::TextureViewDimension::D2Array),
+             base_mip_level: mip_level,
+             mip_level_count: Some(1),
+--- a/crates/plugins/draw/nightshade-wgpu-sky/src/systems/ibl.rs
++++ b/crates/plugins/draw/nightshade-wgpu-sky/src/systems/ibl.rs
+@@ -5,6 +5,7 @@
+ 
+ fn cube_view(texture: &wgpu::Texture) -> wgpu::TextureView {
+     texture.create_view(&wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+         dimension: Some(wgpu::TextureViewDimension::Cube),
+         ..Default::default()
+     })
+--- a/crates/plugins/draw/nightshade-wgpu-sky/src/systems/sky.rs
++++ b/crates/plugins/draw/nightshade-wgpu-sky/src/systems/sky.rs
+@@ -26,6 +26,7 @@
+     );
+ 
+     let cubemap_view = cubemap.create_view(&wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+         dimension: Some(wgpu::TextureViewDimension::Cube),
+         ..Default::default()
+     });
+@@ -395,6 +396,7 @@
+                 .as_ref()
+                 .unwrap()
+                 .create_view(&wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+                     dimension: Some(wgpu::TextureViewDimension::Cube),
+                     ..Default::default()
+                 });
+@@ -404,6 +406,7 @@
+                 .as_ref()
+                 .unwrap()
+                 .create_view(&wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+                     dimension: Some(wgpu::TextureViewDimension::Cube),
+                     ..Default::default()
+                 });
+@@ -479,6 +482,7 @@
+         let mip_level_count = calculate_mip_count(PROCEDURAL_CUBEMAP_SIZE);
+ 
+         let cubemap = device.create_texture(&wgpu::TextureDescriptor {
++            texture_binding_view_dimension: None,
+             label: Some("Procedural Sky Cubemap"),
+             size: nightshade_wgpu::backend::texture_extent(
+                 device,
+@@ -495,6 +499,7 @@
+         });
+ 
+         let cubemap_storage_view = cubemap.create_view(&wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+             dimension: Some(wgpu::TextureViewDimension::D2Array),
+             base_mip_level: 0,
+             mip_level_count: Some(1),
+@@ -531,6 +536,7 @@
+         generate_cubemap_mipmaps(build, queue, &cubemap);
+ 
+         let cubemap_view = cubemap.create_view(&wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+             dimension: Some(wgpu::TextureViewDimension::Cube),
+             ..Default::default()
+         });
+@@ -560,6 +566,7 @@
+                 .as_ref()
+                 .unwrap()
+                 .create_view(&wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+                     dimension: Some(wgpu::TextureViewDimension::Cube),
+                     ..Default::default()
+                 });
+@@ -569,6 +576,7 @@
+                 .as_ref()
+                 .unwrap()
+                 .create_view(&wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+                     dimension: Some(wgpu::TextureViewDimension::Cube),
+                     ..Default::default()
+                 });
+@@ -640,6 +648,7 @@
+             let mip_level_count = calculate_mip_count(PROCEDURAL_CUBEMAP_SIZE);
+ 
+             let cubemap = device.create_texture(&wgpu::TextureDescriptor {
++            texture_binding_view_dimension: None,
+                 label: Some("IBL Snapshot Cubemap"),
+                 size: nightshade_wgpu::backend::texture_extent(
+                     device,
+@@ -656,6 +665,7 @@
+             });
+ 
+             let cubemap_storage_view = cubemap.create_view(&wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+                 dimension: Some(wgpu::TextureViewDimension::D2Array),
+                 base_mip_level: 0,
+                 mip_level_count: Some(1),
+@@ -692,6 +702,7 @@
+             generate_cubemap_mipmaps(build, queue, &cubemap);
+ 
+             let cubemap_view = cubemap.create_view(&wgpu::TextureViewDescriptor {
++            swizzle: Default::default(),
+                 dimension: Some(wgpu::TextureViewDimension::Cube),
+                 ..Default::default()
+             });
+--- a/crates/plugins/draw/nightshade-wgpu-sprites/src/systems/sprites.rs
++++ b/crates/plugins/draw/nightshade-wgpu-sprites/src/systems/sprites.rs
+@@ -217,6 +217,7 @@
+                 continue;
+             }
+             let texture = device.create_texture(&wgpu::TextureDescriptor {
++            texture_binding_view_dimension: None,
+                 label: Some("Sprite Atlas"),
+                 size: nightshade_wgpu::backend::texture_extent(device, spec.size, spec.size, 1),
+                 mip_level_count: 1,

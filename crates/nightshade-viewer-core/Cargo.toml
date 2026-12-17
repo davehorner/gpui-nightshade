@@ -16,7 +16,10 @@ nightshade-camera = { path = "../../upstream/nightshade/crates/plugins/domain/ni
 nightshade-camera-controller = { path = "../../upstream/nightshade/crates/plugins/domain/nightshade-camera-controller" }
 nightshade-scene = { path = "../../upstream/nightshade/crates/plugins/describe/nightshade-scene" }
 pollster.workspace = true
+web-time = "1"
+tracing = "0.1"
 
 [dev-dependencies]
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 nightshade-render.workspace = true
 serde_json = "1"

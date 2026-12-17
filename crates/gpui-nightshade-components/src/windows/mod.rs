@@ -7,6 +7,15 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
 };
 use windows::Win32::Graphics::{Direct3D12::*, Dxgi::Common::*};
+use windows::core::Interface;
+use windows_interop::core::Interface as InteropInterface;
+
+/// Transfer an owned NT handle across generated bindings for the same Win32 ABI.
+/// # Safety
+/// The caller transfers sole ownership of a valid shared handle.
+unsafe fn shared_handle(handle: windows::Win32::Foundation::HANDLE) -> SharedHandle {
+    unsafe { SharedHandle::from_owned(windows_interop::Win32::Foundation::HANDLE(handle.0)) }
+}
 
 /// Same immutable-frame contract for the two native Windows producers.
 pub(crate) enum PresentationRing {
@@ -128,8 +137,10 @@ impl SharedRing {
         // imported back into this exact device, retaining their COM ownership in wgpu.
         let hal = unsafe { device.as_hal::<wgpu::hal::api::Dx12>() }
             .ok_or("shared textures require DX12")?;
-        let raw = hal.raw_device();
-        let queue = hal.raw_queue().clone();
+        // SAFETY: both bindings describe the same COM interfaces. Transfer cloned
+        // references so each owner releases exactly its own reference.
+        let raw = unsafe { ID3D12Device::from_raw(hal.raw_device().clone().into_raw()) };
+        let queue = unsafe { ID3D12CommandQueue::from_raw(hal.raw_queue().clone().into_raw()) };
         let luid = unsafe { raw.GetAdapterLuid() };
         let luid = ((luid.HighPart as u32 as u64) << 32) | luid.LowPart as u64;
         let mut slots = Vec::new();
@@ -172,23 +183,13 @@ impl SharedRing {
                 unsafe { raw.CreateFence(0, D3D12_FENCE_FLAG_SHARED)? };
             // NT handles are owned by SharedHandle and shared by frames only through Arc.
             let texture_handle = Arc::new(unsafe {
-                SharedHandle::from_owned(raw.CreateSharedHandle(&resource, None, 0x10000000, None)?)
+                shared_handle(raw.CreateSharedHandle(&resource, None, 0x10000000, None)?)
             });
             let ready_handle = Arc::new(unsafe {
-                SharedHandle::from_owned(raw.CreateSharedHandle(
-                    &ready_fence,
-                    None,
-                    0x10000000,
-                    None,
-                )?)
+                shared_handle(raw.CreateSharedHandle(&ready_fence, None, 0x10000000, None)?)
             });
             let consumed_handle = Arc::new(unsafe {
-                SharedHandle::from_owned(raw.CreateSharedHandle(
-                    &consumed_fence,
-                    None,
-                    0x10000000,
-                    None,
-                )?)
+                shared_handle(raw.CreateSharedHandle(&consumed_fence, None, 0x10000000, None)?)
             });
             let extent = wgpu::Extent3d {
                 width,
@@ -197,12 +198,15 @@ impl SharedRing {
             };
             let hal_texture = unsafe {
                 wgpu::hal::dx12::Device::texture_from_raw(
-                    resource,
+                    windows_interop::Win32::Graphics::Direct3D12::ID3D12Resource::from_raw(
+                        resource.into_raw(),
+                    ),
                     wgpu::TextureFormat::Bgra8Unorm,
                     wgpu::TextureDimension::D2,
                     extent,
                     1,
                     1,
+                    None,
                 )
             };
             let texture = unsafe {
@@ -217,7 +221,10 @@ impl SharedRing {
                         format: wgpu::TextureFormat::Bgra8Unorm,
                         usage: wgpu::TextureUsages::COPY_DST,
                         view_formats: &[],
+                        texture_binding_view_dimension: None,
                     },
+                    wgpu::TextureUses::UNINITIALIZED,
+                    false,
                 )
             };
             slots.push(Slot {
@@ -378,10 +385,17 @@ mod tests {
     use super::*;
     use gpui_nightshade::host::SceneHost;
     use std::time::{Duration, Instant};
-    use windows::{
+    use windows_interop::{
         Win32::{
             Foundation::{HMODULE, LUID},
-            Graphics::{Direct3D::*, Direct3D11::*, Dxgi::*},
+            Graphics::{
+                Direct3D::*,
+                Direct3D11::*,
+                Dxgi::{
+                    Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC},
+                    CreateDXGIFactory2, DXGI_CREATE_FACTORY_FLAGS, IDXGIAdapter, IDXGIFactory4,
+                },
+            },
         },
         core::Interface,
     };

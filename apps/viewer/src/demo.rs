@@ -61,7 +61,7 @@ pub fn launch(backend: gpui_nightshade::presentation::BackendPreference, multipl
         .with_assets(gpui_kit::assets::Assets)
         .run(move |cx| {
             gpui_kit::init(cx);
-            gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, move |_, cx| {
                 let viewport = cx.new(|cx| NightshadeViewport::with_backend(backend, cx));
                 let second =
                     multiple.then(|| cx.new(|cx| NightshadeViewport::with_backend(backend, cx)));
@@ -71,7 +71,7 @@ pub fn launch(backend: gpui_nightshade::presentation::BackendPreference, multipl
                     show_overlay: true,
                 })
             })
-            .expect("open GPUI window");
+            .detach_and_log_err(cx);
             cx.activate(true);
         });
 }

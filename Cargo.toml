@@ -10,11 +10,12 @@ rust-version = "1.100"
 license = "MIT OR Apache-2.0"
 
 [workspace.dependencies]
+gpui-kit = { version = "1.0.0", default-features = false, features = ["gpui-pre", "component", "assets", "x11"] }
 nightshade = { path = "upstream/nightshade/crates/nightshade" }
 nightshade-wgpu = { path = "upstream/nightshade/crates/plugins/compose/nightshade-wgpu" }
 nightshade-render = { path = "upstream/nightshade/crates/plugins/describe/nightshade-render" }
 nightshade-graphics = { path = "upstream/nightshade/crates/plugins/domain/nightshade-graphics" }
-pollster = "0.4"
+pollster = "1.0.3"
 
 nightshade-wgpu-geometry = { path = "upstream/nightshade/crates/plugins/draw/nightshade-wgpu-geometry" }
 nightshade-wgpu-shading = { path = "upstream/nightshade/crates/plugins/draw/nightshade-wgpu-shading" }
@@ -24,13 +25,28 @@ nightshade-wgpu-shading = { path = "upstream/nightshade/crates/plugins/draw/nigh
 path = "upstream/nightshade/crates/plugins/draw/nightshade-wgpu-outline"
 
 [patch.crates-io]
-gpui-pre-wgpu = { path = "upstream/gpui-snapshot/gpui-wgpu" }
-wgpu = { path = "upstream/wgpu-web-compat" }
-gpui-pre = { path = "upstream/gpui-snapshot/gpui" }
-gpui-pre-windows = { path = "upstream/gpui-snapshot/gpui-windows" }
+enum2schema = { path = "upstream/enum2schema-math" }
+gpui_renderer_wgpu = { path = "upstream/gpui-official/gpui-wgpu" }
+gpui = { path = "upstream/gpui-official/gpui" }
+gpui_renderer_d3d11 = { path = "upstream/gpui-official/gpui-d3d11" }
 
 [profile.web]
 inherits = "release"
 opt-level = 1
 codegen-units = 16
 strip = "debuginfo"
+
+# Shader parsing/composition dominates development startup. Keep application code
+# debuggable while optimizing the CPU shader toolchain used during GPU setup.
+[profile.dev.package.naga]
+opt-level = 3
+
+[profile.dev.package.naga_oil]
+opt-level = 3
+
+# The web profile otherwise uses opt-level 1 for its runtime shader compiler.
+[profile.web.package.naga]
+opt-level = 3
+
+[profile.web.package.naga_oil]
+opt-level = 3

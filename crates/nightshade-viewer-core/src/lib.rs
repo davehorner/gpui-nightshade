@@ -77,10 +77,24 @@ impl ViewerRuntime {
         connection: ViewerConnection,
         plugin: ViewerCorePlugin,
     ) -> Result<Self, Box<dyn std::error::Error>> {
+        let startup = web_time::Instant::now();
+        let mut stage = startup;
         let mut app = viewer::core::compose(arguments, plugin);
+        tracing::info!(
+            stage = "compose",
+            elapsed_ms = stage.elapsed().as_secs_f64() * 1000.0,
+            "Nightshade startup"
+        );
+        stage = web_time::Instant::now();
         let kept_alive = app.take_kept_alive();
         let (mut world, mut stages, hooks) = nightshade_wgpu::commands::into_parts(app);
         let renderer = WgpuRenderer::new_headless_with_backends(width, height, backends).await?;
+        tracing::info!(
+            stage = "renderer",
+            elapsed_ms = stage.elapsed().as_secs_f64() * 1000.0,
+            "Nightshade startup"
+        );
+        stage = web_time::Instant::now();
         let mut frame = nightshade_wgpu::WgpuFrameRenderer::new(renderer, hooks);
         nightshade_window::run::initialize_offscreen(
             &mut world,
@@ -89,6 +103,12 @@ impl ViewerRuntime {
             (width, height),
             1.,
         );
+        tracing::info!(
+            stage = "initialize_offscreen",
+            elapsed_ms = stage.elapsed().as_secs_f64() * 1000.0,
+            "Nightshade startup"
+        );
+        stage = web_time::Instant::now();
         let mut runtime = Self {
             world,
             stages,
@@ -112,6 +132,12 @@ impl ViewerRuntime {
             .views
             .configure(&mut runtime.world, Default::default(), 0);
         runtime.render()?;
+        tracing::info!(
+            stage = "first_render",
+            elapsed_ms = stage.elapsed().as_secs_f64() * 1000.0,
+            total_ms = startup.elapsed().as_secs_f64() * 1000.0,
+            "Nightshade startup"
+        );
         Ok(runtime)
     }
     fn advance_scene(&mut self) {

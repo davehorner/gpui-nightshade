@@ -821,8 +821,9 @@ impl Render for Editor {
         self.viewport.update(cx, |viewport, cx| {
             viewport.set_visible(viewport_visible, cx);
             viewport.set_object_drag_enabled(
-                snapshot.as_ref().is_some_and(|s|
-                    s.selection.selected.is_some() && s.gizmo.enabled),
+                snapshot
+                    .as_ref()
+                    .is_some_and(|s| s.selection.selected.is_some() && s.gizmo.enabled),
             );
         });
         if let Some(snapshot) = &snapshot {
@@ -1169,7 +1170,7 @@ pub(crate) fn open_editor(
             ..Default::default()
         },
         cx,
-        |window, cx| {
+        move |window, cx| {
             let connection = ViewerConnection::default();
             let worker_connection = connection.clone();
             #[cfg(not(target_arch = "wasm32"))]
@@ -1213,7 +1214,7 @@ pub(crate) fn open_editor(
             cx.new(|cx| Editor::new(viewport, connection, window, cx))
         },
     )
-    .expect("open viewer");
+    .detach_and_log_err(cx);
     cx.activate(true);
 }
 

@@ -10,7 +10,7 @@ gpui-nightshade-components = { path = "../../crates/gpui-nightshade-components" 
 gpui-nightshade = {path="../../crates/gpui-nightshade"}
 nightshade-viewer-core = {path="../../crates/nightshade-viewer-core"}
 
-ehttp = "0.7"
+ehttp = "0.8"
 serde_json = "1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 
@@ -19,7 +19,7 @@ name = "gpui_nightshade_web"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies.gpui-kit]
-path = "../../upstream/gpui-component/crates/kit"
+workspace = true
 
 [dependencies.web-time]
 version = "1"
@@ -27,5 +27,5 @@ version = "1"
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = "0.2"
 console_error_panic_hook = "0.1"
-console_log = "0.2"
+console_log = "1.1"
 log = "0.4"
