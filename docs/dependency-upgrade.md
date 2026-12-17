@@ -92,3 +92,13 @@ Build logs and browser screenshots are under `target/dependency-upgrade`.
 The browser smoke test uses the full material profile on the local desktop GPU;
 it does not establish mobile-driver support or compare performance with the old
 build. Existing WASM-only dead-code warnings remain. No deployment was performed.
+
+
+## Clean CI asset correction
+
+The first Pages build after the migration found three font `include_bytes!`
+paths still pointing into the historical gpui-component submodule. Local builds
+had that reference checkout available, which masked the missing clean-checkout
+input. The viewer now owns the same three unmodified font subsets under
+`apps/viewer/assets/fonts`, together with their original OFL notices. Web builds
+no longer need to initialize gpui-component for source or assets.

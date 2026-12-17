@@ -85,7 +85,7 @@ pub fn run(model: Option<String>) -> Result<(), JsValue> {
     let application = platform::single_threaded_web().with_assets(WebAssets);
     let handle=application.run_embedded(move |cx| {
   cx.text_system().add_fonts(vec![
-                Cow::Borrowed(include_bytes!("../../../upstream/gpui-component/crates/story-web/fonts/IBMPlexSans-Regular.ttf").as_slice()),Cow::Borrowed(include_bytes!("../../../upstream/gpui-component/crates/story-web/fonts/Inter-Regular.ttf").as_slice()),Cow::Borrowed(include_bytes!("../../../upstream/gpui-component/crates/story-web/fonts/JetBrainsMono-Regular.ttf").as_slice())]).expect("bundled fonts");
+                Cow::Borrowed(include_bytes!("../assets/fonts/IBMPlexSans-Regular.ttf").as_slice()),Cow::Borrowed(include_bytes!("../assets/fonts/Inter-Regular.ttf").as_slice()),Cow::Borrowed(include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf").as_slice())]).expect("bundled fonts");
   crate::editor::open_editor(cx,gpui_nightshade::presentation::BackendPreference::Readback,nightshade_viewer_core::ViewerArguments{model,no_agent:true,..Default::default()},gpui_nightshade_components::CameraLayout::Single);
  });
     APPLICATION.with(|slot| *slot.borrow_mut() = Some(handle));
